@@ -1,0 +1,80 @@
+[*]
+[*] GTKWave preset for gemm_vpu unit testbench (matches Spec Fig 6-1 & Table 6-3)
+[*] Usage: gtkwave <path/to/waves.fst> src/tb/unit/vpu/vpu.gtkw
+[*]
+[timestart] 0
+[size] 1600 900
+[pos] -1 -1
+*-15.000000 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[treeopen] TOP.
+[treeopen] TOP.tb_gemm_vpu.
+[treeopen] TOP.tb_gemm_vpu.dut.
+[sst_width] 260
+[signals_width] 280
+[sst_expanded] 1
+@200
+-Clock & Reset
+@28
+TOP.tb_gemm_vpu.dut.clk
+TOP.tb_gemm_vpu.dut.rst_n
+TOP.tb_gemm_vpu.dut.i_soft_clr
+@200
+-Job Config
+@28
+TOP.tb_gemm_vpu.dut.i_post_en
+TOP.tb_gemm_vpu.dut.i_relu_en
+@420
+TOP.tb_gemm_vpu.dut.i_quant_m0[31:0]
+@24
+TOP.tb_gemm_vpu.dut.i_quant_shift[4:0]
+@200
+-Row Input (Array -> VPU)
+@28
+TOP.tb_gemm_vpu.dut.i_row_valid
+@24
+TOP.tb_gemm_vpu.dut.i_row_idx[4:0]
+TOP.tb_gemm_vpu.dut.i_row_col[4:0]
+@22
+TOP.tb_gemm_vpu.dut.i_row_mask[7:0]
+@200
+-Bias Read (VPU -> SRAM, comb at D, data at D+1)
+@28
+TOP.tb_gemm_vpu.dut.o_bias_rd_en
+@24
+TOP.tb_gemm_vpu.dut.o_bias_rd_col[4:0]
+@200
+-Pipeline Valid & Row Tracking (V1 -> V3)
+@28
+TOP.tb_gemm_vpu.dut.vld1
+TOP.tb_gemm_vpu.dut.vld2
+TOP.tb_gemm_vpu.dut.vld3
+@24
+TOP.tb_gemm_vpu.dut.row1[4:0]
+TOP.tb_gemm_vpu.dut.row2[4:0]
+TOP.tb_gemm_vpu.dut.row3[4:0]
+@200
+-Lane 0 Datapath (Signed Decimal: i_c -> c1 -> acc2 -> prod3 -> y8)
+@420
+TOP.tb_gemm_vpu.dut.g_lane[0].u_lane.i_c[31:0]
+TOP.tb_gemm_vpu.dut.g_lane[0].u_lane.i_bias[31:0]
+TOP.tb_gemm_vpu.dut.g_lane[0].u_lane.c1[31:0]
+TOP.tb_gemm_vpu.dut.g_lane[0].u_lane.acc2[31:0]
+TOP.tb_gemm_vpu.dut.g_lane[0].u_lane.prod3[63:0]
+TOP.tb_gemm_vpu.dut.g_lane[0].u_lane.u_rq.t[33:0]
+TOP.tb_gemm_vpu.dut.g_lane[0].u_lane.u_rq.y[33:0]
+TOP.tb_gemm_vpu.dut.g_lane[0].u_lane.u_rq.o_y[7:0]
+TOP.tb_gemm_vpu.dut.g_lane[0].u_lane.o_y[31:0]
+@200
+-C Write Output (V4, D + 4)
+@28
+TOP.tb_gemm_vpu.dut.o_c_wr_en
+TOP.tb_gemm_vpu.dut.o_c_wr_fmt
+@24
+TOP.tb_gemm_vpu.dut.o_c_wr_row[4:0]
+TOP.tb_gemm_vpu.dut.o_c_wr_col[4:0]
+@22
+TOP.tb_gemm_vpu.dut.o_c_wr_mask[7:0]
+TOP.tb_gemm_vpu.dut.lane_y_i8[63:0]
+TOP.tb_gemm_vpu.dut.o_c_wr_data[255:0]
+[pattern_trace] 1
+[pattern_trace] 0

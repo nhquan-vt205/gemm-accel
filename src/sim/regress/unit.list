@@ -1,3 +1,34 @@
 # Directed reset template
 tb_gemm_reset_sync unit/reset_sync/TC_RST_001
 tb_gemm_reset_sync unit/reset_sync/TC_RST_002
+
+# Directed DMA engine unit tests
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_001
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_002
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_003
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_004
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_004 PARAMS="MAX_BURST_BEATS=4"
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_004 PARAMS="MAX_BURST_BEATS=1"
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_004 PARAMS="MAX_BURST_BEATS=256"
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_005
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_006
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_007
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_008
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_009
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_010
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_011
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_012
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_013
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_014
+
+# Directed VPU unit tests
+tb_gemm_vpu unit/vpu/TC_VPU_001
+tb_gemm_vpu unit/vpu/TC_VPU_002
+tb_gemm_vpu unit/vpu/TC_VPU_003
+tb_gemm_vpu unit/vpu/TC_VPU_004
+tb_gemm_vpu unit/vpu/TC_VPU_005
+tb_gemm_vpu unit/vpu/TC_VPU_006
+tb_gemm_vpu unit/vpu/TC_VPU_007
+tb_gemm_vpu unit/vpu/TC_VPU_008
+tb_gemm_vpu unit/vpu/TC_VPU_009
+tb_gemm_vpu unit/vpu/TC_VPU_010
