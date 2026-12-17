@@ -1,27 +1,33 @@
 % =====================================================================
 % Tài liệu đọc hiểu chuyên sâu — gemm_dma_engine (sát RTL hiện tại)
-% Đặt tại: docs/modules/dma_engine/latex/guide.tex
+% Biên dịch: latexmk -xelatex guide.tex
 % =====================================================================
 \documentclass[10pt,a4paper]{article}
 \newcommand{\DocHeader}{Kiến trúc \& Cơ chế · gemm\_dma\_engine}
-\newcommand{\DocVersion}{Sát mã nguồn RTL (src/rtl/dma\_engine)}
+\newcommand{\DocVersion}{Sát mã nguồn RTL (src/rtl/dma\_engine/)}
 \newcommand{\DocFooter}{Bộ tăng tốc GEMM INT8 trên Chipyard SoC — Tài liệu đọc hiểu DMA}
 \newcommand{\DocPdfTitle}{Giải thích chuyên sâu khối gemm\_dma\_engine}
 \input{../../../common/spec_style.tex}
+
 \begin{document}
 
-{\Large\bfseries GIẢI THÍCH CHUYÊN SÂU KHỐI \sig{gemm_dma_engine}}\par
+% ---- Tiêu đề đầu trang ----
+{\headfont\bfseries\footnotesize\color{data}\MakeUppercase{Tài liệu đọc hiểu chuyên sâu module}}\par
 \vspace{2pt}
-{\small\color{muted}Bản chất kiến trúc, cơ chế hoạt động và kỹ thuật xử lý sát mã nguồn RTL tại \sig{src/rtl/dma_engine/}}\par
-\vspace{6pt}
+{\headfont\bfseries\LARGE\color{brand}KIẾN TRÚC \& BẢN CHẤT HOẠT ĐỘNG: \sigc{gemm_dma_engine}}\par
+\vspace{3pt}
+{\small\color{muted}Phân tích cơ chế, luồng dữ liệu và kỹ thuật xử lý sát mã nguồn RTL tại \sig{src/rtl/dma_engine/}}\par
+\vspace{4pt}
+{\color{brand}\hrule height 1.1pt}
+\vspace{8pt}
 
 \begin{keypoint}
 Tài liệu này không liệt kê danh sách port để lập trình, mà đi thẳng vào \textbf{bản chất vận hành} của
 năm file RTL đã hiện thực (\sig{gemm_dma_engine.sv}, \sig{gemm_dma_agen.sv}, \sig{gemm_dma_rd.sv},
 \sig{gemm_dma_wfifo.sv}, \sig{gemm_dma_wr.sv}). Đọc xong tài liệu này, bạn sẽ nắm rõ: DMA nhận
-nhiệm vụ gì từ Main FSM, cách tách đoạn 2D và cắt burst tránh biên 4 KiB, cơ chế đẩy thẳng kênh đọc
-so với đường ống credit--WFIFO của kênh ghi, cách bắt lỗi \sig{rlast} sớm/muộn, abort, soft reset
-và triết lý tách thanh ghi tiết kiệm phần cứng.
+nhiệm vụ gì từ Main FSM, cách gộp/tách đoạn 2D và cắt burst tránh biên 4 KiB, cơ chế đẩy thẳng
+Zero-Buffer của kênh đọc so với đường ống Credit--\sig{WFIFO} của kênh ghi, cách bắt lỗi \sig{rlast}
+sớm/muộn, abort, soft reset và triết lý tách thanh ghi D-21.
 \end{keypoint}
 
 \tableofcontents
@@ -31,312 +37,416 @@ và triết lý tách thanh ghi tiết kiệm phần cứng.
 \section{Bản chất và Triết lý Thiết kế của DMA}\label{sec:1}
 % =====================================================================
 
-\subsection{Vị trí trong hệ thống và tư duy ``Cỗ máy sao chép 2D thuần túy''}
+\subsection{Vị trí trong hệ thống và tư duy “Cỗ máy sao chép 2D thuần túy”}
 
 Trong toàn bộ chip \sig{gemm_accel_top}, \sig{gemm_dma_engine} (\sig{u_dma}) là \textbf{bên duy nhất}
-được phép nói chuyện với bộ nhớ DRAM bên ngoài qua chuẩn \textbf{AXI4-Full Master 32-bit}. Tuy nhiên,
-một triết lý thiết kế rất quan trọng làm cho khối DMA này gọn, nhanh và tổng quát là:
+được phép giao tiếp với bộ nhớ DRAM bên ngoài qua chuẩn \textbf{AXI4-Full Master 32-bit}. CPU chỉ cấu
+hình qua AXI4-Lite vào Register File; \sig{gemm_main_fsm} đọc danh sách descriptor để hiểu cần tính
+ma trận nào; còn DMA đóng vai trò \textbf{động cơ vận chuyển dữ liệu thuần túy}.
 
-\begin{notebox}[Triết lý cốt lõi: DMA không biết gì về ma trận hay GEMM]
-DMA \textbf{không} hiểu kích thước $M, N, K$, \textbf{không} hiểu khái niệm descriptor linked-list,
-\textbf{không} biết INT8 hay INT32 là gì và \textbf{không bao giờ đảo byte}. Với DMA, mọi nhiệm vụ mà
-\sig{gemm_main_fsm} giao xuống chỉ quy về đúng một mô hình hình học 2 chiều:
+\begin{notebox}[Triết lý cốt lõi: DMA hoàn toàn “mù” về toán học GEMM]
+Khi mở mã nguồn \sig{src/rtl/dma_engine/}, bạn sẽ không thấy bất kỳ tham số $M, N, K$, \sig{POST_EN},
+\sig{QM0} hay khái niệm linked-list descriptor nào. DMA \textbf{không hiểu} ma trận, \textbf{không biết}
+INT8 hay INT32 và \textbf{không bao giờ đảo byte}. Mọi nhiệm vụ mà Main FSM giao xuống đều quy về đúng
+một mô hình hình học 2 chiều:
 \begin{center}
 \textbf{``Chép \sig{rows} hàng, mỗi hàng \sig{rwords} word (32-bit), các hàng nằm cách nhau \sig{stride} byte trong DRAM, bắt đầu từ địa chỉ \sig{base}.''}
 \end{center}
 \end{notebox}
 
 Nhờ sự tách bạch trách nhiệm này giữa \sig{gemm_main_fsm} (hiểu ngữ nghĩa GEMM và descriptor) và
-\sig{gemm_dma_engine} (thuần túy vận chuyển khối 2D qua AXI4), chỉ cần đúng 2 động cơ Đọc/Ghi dùng chung
-một bộ sinh địa chỉ \sig{gemm_dma_agen} là đủ phục vụ tất cả 5 pha truyền dữ liệu của toàn hệ thống:
+\sig{gemm_dma_engine} (vận chuyển khối 2D qua AXI4), chỉ cần đúng hai động cơ Đọc/Ghi dùng chung một
+module sinh địa chỉ \sig{gemm_dma_agen} là đủ phục vụ toàn bộ 5 pha truyền dữ liệu của hệ thống:
 
-\begin{spectable}{|L{0.15}|L{0.11}|L{0.18}|L{0.26}|L{0.3}|}{Cách 5 pha của hệ thống quy về lệnh sao chép 2D trong DMA}{tab:1-1}{\textbf{Pha} & \textbf{Kênh} & \textbf{Đích / Định dạng} & \textbf{Lệnh 2D (\sigc{rows} × \sigc{rwords}, \sigc{stride})} & \textbf{Đường đi dữ liệu}}
+\begin{spectable}{|L{0.14}|L{0.09}|L{0.18}|L{0.27}|L{0.32}|}{Cách 5 pha của hệ thống quy đổi thành lệnh sao chép 2D cho DMA}{tab:1-1}{\textbf{Pha} & \textbf{Kênh} & \textbf{Đích / Định dạng} & \textbf{Lệnh 2D (\sigc{rows} × \sigc{rwords}, \sigc{stride})} & \textbf{Đường đi dữ liệu}}
 \sig{FETCH} & Đọc & \sig{dst = 3} (FSM) & $1 \times 16$ word, \sig{stride = 64} & DRAM → \sig{o_desc_*} → Main FSM (không vào SRAM) \\\hline
-\sig{LOAD\_BIAS} & Đọc & \sig{dst = 2} (\sig{wide=1}) & $1 \times N$ word, \sig{stride = 4N} & DRAM → SRAM buffer BIAS (bank 0/1) \\\hline
-\sig{LOAD\_A} & Đọc & \sig{dst = 0} (\sig{wide=0}) & $M \times (K/4)$ word, \sig{stride = LDA} & DRAM → SRAM buffer A (bank 0/1) \\\hline
-\sig{LOAD\_B} & Đọc & \sig{dst = 1} (\sig{wide=0}) & $K \times (N/4)$ word, \sig{stride = LDB} & DRAM → SRAM buffer B (bank 0/1) \\\hline
-\sig{STORE\_C} & Ghi & \sig{fmt = 0} (INT32) hoặc \sig{1} (INT8) & $M \times N$ (\sig{fmt=0}) hoặc $M \times (N/4)$ (\sig{fmt=1}), \sig{stride = LDC} & SRAM buffer C (bank 0/1) → WFIFO → DRAM \\\hline
+\sig{LOAD_BIAS} & Đọc & \sig{dst = 2} (\sig{wide=1}) & $1 \times N$ word, \sig{stride = 4N} & DRAM → SRAM buffer BIAS (bank 0/1) \\\hline
+\sig{LOAD_A} & Đọc & \sig{dst = 0} (\sig{wide=0}) & $M \times (K/4)$ word, \sig{stride = LDA} & DRAM → SRAM buffer A (bank 0/1) \\\hline
+\sig{LOAD_B} & Đọc & \sig{dst = 1} (\sig{wide=0}) & $K \times (N/4)$ word, \sig{stride = LDB} & DRAM → SRAM buffer B (bank 0/1) \\\hline
+\sig{STORE_C} & Ghi & \sig{fmt = 0} (INT32) hoặc \sig{1} (INT8) & $M \times N$ (\sig{fmt=0}) hoặc $M \times (N/4)$ (\sig{fmt=1}), \sig{stride = LDC} & SRAM buffer C (bank 0/1) → \sig{u_wfifo} → DRAM \\\hline
 \end{spectable}
 
-\subsection{Kiến trúc 2 kênh Full-Duplex độc lập}
+\subsection{Kiến trúc 2 kênh Full-Duplex độc lập trong \sigc{gemm_dma_engine.sv}}
 
-Khi mở file \sig{gemm_dma_engine.sv}, bạn sẽ thấy module top của DMA hầu như không có logic điều khiển,
-mà chỉ đấu dây cho \textbf{hai nhánh hoàn toàn độc lập}:
+File top \sig{gemm_dma_engine.sv} (278 dòng) không chứa FSM hay logic tuần tự nào mà chỉ đấu dây cho
+\textbf{hai nhánh hoàn toàn tách biệt}:
 \begin{itemize}
-\item \textbf{Nhánh Đọc (Read Path):} Gồm \sig{u_agen_rd} (\sig{gemm_dma_agen}) + \sig{u_rd} (\sig{gemm_dma_rd}).
-Nắm hai kênh AXI đọc (\sig{AR}, \sig{R}).
-\item \textbf{Nhánh Ghi (Write Path):} Gồm \sig{u_agen_wr} (\sig{gemm_dma_agen}) + \sig{u_wfifo} (\sig{gemm_dma_wfifo}, 4×32 bit) + \sig{u_wr} (\sig{gemm_dma_wr}). Nắm ba kênh AXI ghi (\sig{AW}, \sig{W}, \sig{B}).
+\item \textbf{Nhánh Đọc (Read Path):} Gồm \sig{u_agen_rd} (\sig{gemm_dma_agen}) + \sig{u_rd} (\sig{gemm_dma_rd}),
+nắm hai kênh AXI đọc (\sig{AR}, \sig{R}).
+\item \textbf{Nhánh Ghi (Write Path):} Gồm \sig{u_agen_wr} (\sig{gemm_dma_agen}) + \sig{u_wfifo}
+(\sig{gemm_dma_wfifo}, 4×32 bit) + \sig{u_wr} (\sig{gemm_dma_wr}), nắm ba kênh AXI ghi (\sig{AW}, \sig{W}, \sig{B}).
 \end{itemize}
 
-\textbf{Tại sao phải tách hai nhánh độc lập hoàn toàn?}
-Trong chuẩn AXI4, kênh Đọc (\sig{AR/R}) và kênh Ghi (\sig{AW/W/B}) là hai đường vật lý tách rời nhau.
-Khi hệ thống chạy \textbf{Scratchpad Ping-Pong}, ở cùng một chu kỳ clock: kênh Ghi có thể đang đẩy kết quả
-của descriptor $d-1$ từ Bank 1 của buffer C ra DRAM, trong khi kênh Đọc đang nạp ma trận A/B của
-descriptor $d+1$ vào Bank 1 của buffer A/B. Hai nhánh không dùng chung bất kỳ thanh ghi trạng thái hay
-bộ đếm nào, nên lỗi hoặc abort ở kênh này tuyệt đối không làm hỏng giao dịch đang chạy ở kênh kia.
+Vì trong AXI4, kênh Đọc và kênh Ghi không dùng chung dây tín hiệu nào, hai nhánh của DMA có thể
+\textbf{bắn burst song song trong cùng một chu kỳ}: ví dụ kênh Ghi đẩy kết quả $C$ của descriptor $d-1$
+ra DRAM trong khi kênh Đọc nạp ma trận $A/B$ của descriptor $d+1$ vào bank kia của Scratchpad. Lỗi hay
+abort ở một kênh tuyệt đối không ảnh hưởng tới kênh còn lại.
+
+\begin{figure}[H]\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[node distance=6mm, font=\small]
+  % Outer DMA frame
+  \draw[brand, line width=1.1pt, fill=card, rounded corners=4pt] (2.6,-0.2) rectangle (12.6,6.1);
+  \node[font=\headfont\bfseries\small, color=brand] at (7.6,5.75) {\sigc{gemm_dma_engine (u_dma)}};
+
+  % Read path box
+  \draw[brandline, line width=0.7pt, fill=cream!50, rounded corners=3pt] (2.9,3.35) rectangle (12.3,5.4);
+  \node[anchor=west, font=\headfont\bfseries\scriptsize, color=brand] at (3.05,5.15) {NHÁNH ĐỌC (Read Path: AR / R)};
+
+  \node[blkd, minimum width=2.5cm, minimum height=1.2cm] (agen_rd) at (4.4,4.2) {\sigc{u_agen_rd}\\{\scriptsize Cắt burst \& Đ/c 2D}};
+  \node[blkn, minimum width=3.8cm, minimum height=1.2cm] (u_rd) at (9.8,4.2) {\sigc{u_rd (gemm_dma_rd)}\\{\scriptsize FSM 4 trạng thái (Zero-FIFO)}};
+
+  \draw[dat] ([yshift=2.2mm]agen_rd.east) -- node[above, font=\tiny, color=data] {burst / spm\_addr} ([yshift=2.2mm]u_rd.west);
+  \draw[ctl] ([yshift=-2.2mm]u_rd.west) -- node[below, font=\tiny, color=brand] {load / next} ([yshift=-2.2mm]agen_rd.east);
+
+  % Write path box
+  \draw[brandline, line width=0.7pt, fill=cream!50, rounded corners=3pt] (2.9,0.2) rectangle (12.3,2.75);
+  \node[anchor=west, font=\headfont\bfseries\scriptsize, color=brand] at (3.05,2.5) {NHÁNH GHI (Write Path: AW / W / B)};
+
+  \node[blkd, minimum width=2.3cm, minimum height=1.3cm] (agen_wr) at (4.3,1.35) {\sigc{u_agen_wr}\\{\scriptsize Địa chỉ 2D \& SPM}};
+  \node[draw=okgreen, line width=0.85pt, fill=okgreen!12, rounded corners=2pt, align=center, font=\small, inner sep=4pt, minimum width=1.95cm, minimum height=1.0cm] (wfifo) at (7.05,1.05) {\sigc{u_wfifo}\\{\scriptsize 4×32b (head)}};
+  \node[blkn, minimum width=2.6cm, minimum height=1.5cm] (u_wr) at (10.75,1.35) {\sigc{u_wr}\\{\scriptsize FSM 5 trạng thái}\\{\scriptsize \& Credit (D-08)}};
+
+  \draw[dat] ([yshift=4.5mm]agen_wr.east) -- node[above, font=\tiny, color=data] {burst / spm\_addr} ([yshift=4.5mm]u_wr.west);
+  \draw[->, draw=okgreen, line width=1.1pt] (wfifo.east) -- node[above, font=\tiny, color=okgreen] {head, cnt} ([yshift=-3mm]u_wr.west);
+
+  % Left external blocks
+  \node[blkc, minimum width=2.0cm, minimum height=1.55cm] (fsm) at (1.0,4.35) {\textbf{Main FSM}\\{\scriptsize Lệnh 2D \&}\\{\scriptsize \sigc{o_desc_*}}};
+  \node[blkd, minimum width=2.0cm, minimum height=2.55cm] (sram) at (1.0,1.45) {\textbf{Scratchpad}\\{\scriptsize A, B, BIAS}\\{\scriptsize (cổng ghi)}\\[2pt]{\scriptsize Buffer C}\\{\scriptsize (đọc trễ 1c)}};
+
+  % Right external block
+  \node[blkc, fill=cream, minimum width=2.0cm, minimum height=5.0cm] (axi) at (14.5,2.95) {\textbf{AXI4-Full}\\{\scriptsize Interconnect}\\[4pt]{\color{brand}\textbf{→ DRAM}}};
+
+  % Connections Left <-> DMA (orthogonal, no box crossings)
+  \draw[ctl] ([yshift=3mm]fsm.east) -- (2.9,4.65);
+  \draw[dat] (2.9,4.05) -- ([yshift=-3mm]fsm.east);
+  % spm_wr: u_rd bottom -> gap y=3.05 -> left to sram
+  \draw[dat] (u_rd.south) -- (9.8,3.05) -- node[above, lbl, color=data] {\sigc{o_spm_wr_*}} (2.3,3.05) -- (2.3,2.15) -- ([yshift=7mm]sram.east);
+  % spm_rd: sram -> under agen_wr -> wfifo
+  \draw[dat] ([yshift=-7mm]sram.east) -- (2.3,0.75) -- (2.3,0.02) -- node[below, lbl, color=data] {\sigc{i_spm_rd_rdata}} (7.05,0.02) -- (wfifo.south);
+
+  % Connections DMA <-> AXI4
+  \draw[ctl] ([yshift=2.5mm]u_rd.east) -- node[above, lbl, color=brand] {AR} (13.5,4.45);
+  \draw[dat] (13.5,3.95) -- node[below, lbl, color=data] {R} ([yshift=-2.5mm]u_rd.east);
+
+  \draw[ctl] ([yshift=4.5mm]u_wr.east) -- node[above, lbl, color=brand] {AW} (13.5,1.80);
+  \draw[dat] (u_wr.east) -- node[above, lbl, color=data] {W} (13.5,1.35);
+  \draw[->, draw=cpu, line width=0.9pt] (13.5,0.85) -- node[below, lbl, color=cpu] {B} ([yshift=-5mm]u_wr.east);
+\end{tikzpicture}
+\end{adjustbox}
+\caption{Kiến trúc nội bộ hai kênh Full-Duplex độc lập của \sigc{gemm_dma_engine} (khớp \sigc{src/rtl/dma_engine/gemm_dma_engine.sv})}\label{fig:1-1}
+\end{figure}
 
 % =====================================================================
-\section{Trái tim Sinh Địa chỉ \& Cắt Burst: \sig{gemm_dma_agen}}\label{sec:2}
+\section{Trái tim Sinh Địa chỉ \& Cắt Burst: \sigc{gemm_dma_agen}}\label{sec:2}
 % =====================================================================
 
-Khối \sig{gemm_dma_agen} (khởi tạo 2 bản sao là \sig{u_agen_rd} và \sig{u_agen_wr}) đảm nhận phần toán học
-khó nhất của DMA: biến một vùng nhớ 2D thành chuỗi các burst AXI hợp chuẩn, đồng thời tính địa chỉ
-logic bên trong Scratchpad. Có \textbf{4 kỹ thuật xử lý} cốt lõi bên trong 150 dòng code của file này.
+Khối \sig{gemm_dma_agen.sv} (khởi tạo thành 2 bản sao \sig{u_agen_rd} và \sig{u_agen_wr}) đảm nhận phần
+toán học cốt lõi của DMA: biến một vùng nhớ 2D thành chuỗi burst AXI hợp chuẩn, đồng thời sinh địa chỉ
+logic cho Scratchpad. Có \textbf{4 kỹ thuật xử lý} nổi bật trong 150 dòng RTL của file này.
 
-\subsection{Kỹ thuật 1: Gộp đoạn liên tục vs Tách đoạn có hở (\sig{is_contig})}
+\subsection{Kỹ thuật 1: Gộp đoạn liên tục vs Tách đoạn có khoảng hở (\sigc{is_contig})}
 
-Khi nạp một ma trận con từ DRAM, có hai tình huống:
-\begin{enumerate}
-\item \textbf{Ma trận nằm liên tiếp (\sig{stride == 4 * rwords}):} Trong RTL kiểm tra bằng
-\sig{is_contig = (i_stride == \{8'd0, i_rwords, 2'b00\})}. Lúc này cuối hàng $r$ nối sát đầu hàng
-$r+1$ không có byte trống nào. AGEN lập tức \textbf{gộp toàn bộ ma trận thành 1 đoạn dài duy nhất}
-có độ dài \sig{rows * rwords} word (\sig{segs_left = 1}).
+Trong DRAM, dữ liệu 2D có hai trường hợp: các hàng nằm liền sát nhau, hoặc ma trận đang xét chỉ là một
+khối con (tile) trích từ một ma trận lớn hơn nên cuối mỗi hàng có khoảng hở. Tại dòng 62--63 và 112 của
+\sig{gemm_dma_agen.sv}:
+
+\begin{Verbatim}[frame=leftline,framerule=2pt,rulecolor=\color{brand},xleftmargin=6pt,samepage=true]
+assign is_contig    = (i_stride == {8'd0, i_rwords, 2'b00});  // stride == 4 * rwords ?
+assign load_seg_len = is_contig ? 11'(12'(i_rows) * 12'(i_rwords)) : {5'd0, i_rwords};
+segs_left <= is_contig ? 6'd1 : i_rows;
+\end{Verbatim}
+
 \begin{itemize}
-\item \emph{Lý do kỹ thuật:} Nếu ma trận $32 \times 8$ word ($A$ hoặc $B$ với $M=K=32$) mà không gộp,
-DMA phải phát 32 burst nhỏ 8 beat (tốn 32 lần bắt tay \sig{AR}/\sig{AW} và 32 lần chờ \sig{B}). Khi
-gộp lại thành 1 đoạn 256 word, DMA bắn \textbf{16 burst tối đa 16 beat}, giảm chi phí giao thức xuống 2 lần!
-\item Bộ nhân \sig{6×6} (\sig{12'(i_rows) * 12'(i_rwords)}) chỉ chạy tổ hợp đúng tại chu kỳ nạp lệnh
-\sig{i_load} để nạp vào thanh ghi 11-bit \sig{seg_len} và \sig{seg_left} (tối đa $32 \times 32 = 1024 = \text{11'h400}$).
+\item \textbf{Nếu liên tục (\sig{is_contig = 1}):} Vì không có khoảng trống giữa hàng $r$ và hàng $r+1$,
+AGEN \textbf{gộp toàn bộ \sig{rows} hàng thành 1 đoạn dài duy nhất} (\sig{segs_left = 1}, độ dài
+\sig{rows * rwords} word, tối đa $32 \times 32 = 1024 = \text{11'h400}$). Nhờ vậy DMA bắn các burst dài
+tối đa 16 beat liên tiếp thay vì bị ngắt ở cuối mỗi hàng, giảm mạnh chi phí bắt tay \sig{AR}/\sig{AW} và
+chờ \sig{B}. Bộ nhân $6\times 6$ tổ hợp chỉ chạy đúng một lần tại chu kỳ \sig{i_load}.
+\item \textbf{Nếu có khoảng hở (\sig{is_contig = 0}):} AGEN giữ nguyên \sig{segs_left = i_rows} đoạn
+riêng biệt, mỗi đoạn chỉ dài đúng \sig{i_rwords} word. Khi hết một đoạn, nó nhảy địa chỉ đúng bằng
+\sig{stride} byte sang hàng tiếp theo. \textbf{Lý do bắt buộc:} DMA tuyệt đối không được bắn burst bắc
+cầu qua khoảng hở — đọc vào khoảng hở có thể chạm vùng thanh ghi nhạy cảm, còn ghi vào khoảng hở sẽ phá
+hỏng dữ liệu của ma trận lớn bao quanh.
 \end{itemize}
-\item \textbf{Ma trận có khoảng hở (\sig{stride > 4 * rwords}):} Tức là ma trận đang xét là một khối con
-trích từ ma trận lớn hơn trong DRAM. Lúc này \sig{is_contig = 0}: AGEN giữ nguyên \sig{segs_left = i_rows}
-đoạn riêng biệt, mỗi đoạn dài đúng \sig{i_rwords} word.
-\begin{itemize}
-\item \emph{Lý do kỹ thuật:} DMA tuyệt đối không được phép bắn burst bắc cầu qua khoảng hở giữa hai hàng.
-Với kênh Đọc, đọc vào khoảng hở có thể chạm vùng MMIO nhạy cảm; với kênh Ghi, ghi vào khoảng hở sẽ
-làm hỏng dữ liệu của các cột lân cận thuộc ma trận lớn!
-\end{itemize}
-\end{enumerate}
 
-\subsection{Kỹ thuật 2: Cắt burst theo 3 giới hạn \& Luật 4 KiB (\sig{calc_beats})}
+\subsection{Kỹ thuật 2: Cắt burst theo 3 giới hạn \& Luật 4 KiB (\sigc{calc_beats})}
 
-Chuẩn AXI4 quy định nghiêm ngặt: \textbf{một burst không bao giờ được vượt qua ranh giới trang 4 KiB (4096 byte)}.
-Để tuân thủ điều này cũng như giới hạn độ dài burst của hệ thống, hàm \sig{calc_beats(a_page_word, rem)}
-tính số beat cho burst kế tiếp là giá trị nhỏ nhất của 3 cận:
+Chuẩn AXI4 quy định nghiêm ngặt: \textbf{một burst không bao giờ được vượt qua ranh giới trang 4 KiB
+(4096 byte)}. Vì 4 KiB bằng 1024 word (4 byte/word), vị trí word hiện tại trong trang 4 KiB chính là
+10 bit địa chỉ \sig{a[11:2]} ($0 \dots 1023$). Hàm \sig{calc_beats} (dòng 43--52) luôn tính số beat của
+burst kế tiếp bằng giá trị nhỏ nhất của 3 cận:
 \[
-\text{beats} = \min\Big(\text{rem},\quad \text{\sig{MAX_BURST_BEATS}},\quad 1024 - a[11{:}2]\Big)
+\text{beats} = \min\Big(\text{\sigc{seg_left}},\quad \text{\sigc{MAX_BURST_BEATS}},\quad 1024 - a[11{:}2]\Big)
 \]
 \begin{itemize}
-\item \sig{rem} (\sig{seg_left}): số word còn lại của đoạn hiện tại (đảm bảo không vượt sang đoạn/hàng kế tiếp).
-\item \sig{MAX_BURST_BEATS}: mặc định 16 beat (không chiếm dụng bus quá lâu).
-\item $1024 - a[11{:}2]$: vì 4 KiB = 1024 word (địa chỉ bit `[11:2]` chạy từ `0` đến `1023`), nên lấy
-$1024 - a[11{:}2]$ chính là số word còn lại tính từ địa chỉ hiện tại cho tới sát vạch phân cách 4 KiB tiếp theo.
+\item \sig{seg_left}: số word còn lại của đoạn hiện tại (không tràn sang hàng/khoảng hở kế tiếp).
+\item \sig{MAX_BURST_BEATS}: giới hạn hệ thống (mặc định 16, miền hợp lệ $1 \dots 256$).
+\item $1024 - a[11{:}2]$: số word còn lại tới vạch 4 KiB tiếp theo (bảo đảm $a[11{:}2] + \text{len} \le 1023$).
 \end{itemize}
 
-\begin{notebox}[Ví dụ minh họa trực tiếp cách AGEN cắt burst]
-\begin{itemize}
-\item \textbf{Trường hợp 1 (Liên tục, chẵn trang):} \sig{LOAD_A} với $M=32, K=32$ (\sig{rows=32, rwords=8, lda=32}), \sig{base = 0x8000\_0000}. Vì \sig{lda = 4×8}, AGEN gộp thành 1 đoạn 256 word → cắt thành đúng \textbf{16 burst × 16 beat}.
-\item \textbf{Trường hợp 2 (Có khoảng hở):} Giữ nguyên kích thước trên nhưng \sig{lda = 48} (hở 16 byte mỗi hàng). AGEN tách thành 32 đoạn 8 word → bắn \textbf{32 burst × 8 beat}, bỏ qua hoàn toàn 16 byte hở ở cuối mỗi hàng.
-\item \textbf{Trường hợp 3 (Sát biên 4 KiB):} 1 đoạn 256 word bắt đầu tại \sig{base = 0x8000\_0FF8}. Tại đây $a[11{:}2] = \text{0x3FE} = 1022$, nên $1024 - 1022 = 2$. Burst đầu tiên bị ép cắt còn \textbf{2 beat} (đẩy địa chỉ lên đúng \sig{0x8000\_1000}); sau đó bắn tiếp \textbf{15 burst × 16 beat}, và burst cuối cùng nhận phần dư còn lại là \textbf{14 beat} ($2 + 15\times 16 + 14 = 256$).
-\end{itemize}
-\end{notebox}
+\subsection{Kỹ thuật 3: Địa chỉ 2D bằng cộng dồn (D-07) \& Tính sẵn vào thanh ghi}
 
-\subsection{Kỹ thuật 3: Tính địa chỉ 2D bằng cộng dồn (D-07) \& Tính sẵn cho chu kỳ sau}
+Thay vì dùng bộ nhân $6\times 16$ tính $base + r \cdot stride$ trên đường địa chỉ, AGEN chỉ dùng đúng
+\textbf{2 thanh ghi 32-bit không có reset} (\sig{seg_base} và \sig{cur_addr}) cộng dồn tuần tự: trong
+cùng đoạn thì \sig{cur_addr <= cur_addr + 4 * o_burst_beats}; sang đoạn mới thì
+\sig{seg_base <= seg_base + stride} và \sig{cur_addr <= seg_base + stride} (Quyết định D-07).
 
-Thay vì dùng phép nhân $r \times \text{stride}$ tốn diện tích và kéo dài đường tổ hợp, AGEN dùng đúng
-2 thanh ghi 32-bit (\sig{seg_base} và \sig{cur_addr}) hoạt động theo kiểu \textbf{cộng dồn}:
-\begin{itemize}
-\item Trong cùng một đoạn (\sig{seg_left > nb_ext}): \sig{cur_addr <= cur_addr + 4 * o_burst_beats}.
-\item Khi hết đoạn hiện tại và vẫn còn đoạn kế tiếp (\sig{segs_left > 1}):
-\sig{seg_base <= seg_base + stride} và \sig{cur_addr <= seg_base + stride}.
-\end{itemize}
+Một kỹ thuật tinh tế khác là \textbf{Look-ahead Registering}: ngay tại \sig{i_load} (chuẩn bị burst 0)
+và tại \sig{i_burst_next} (lúc burst hiện tại vừa bắt tay \sig{AR}/\sig{AW}), AGEN tính sẵn thông số cho
+burst kế tiếp vào cặp thanh ghi \sig{o_burst_addr} (\sig{cur_addr}) và \sig{o_burst_beats}. Nhờ đó trong
+suốt lúc burst $k$ truyền dữ liệu, thông số burst $k+1$ đã nằm sẵn trong flip-flop, xuất thẳng ra AXI
+với \textbf{0 tầng cộng tổ hợp}.
 
-\textbf{Một điểm thiết kế rất khéo (Look-ahead Registering):} Địa chỉ \sig{o_burst_addr} và độ dài
-\sig{o_burst_beats} luôn được tính sẵn cho burst \emph{kế tiếp} ngay tại thời điểm \sig{i_load} (chuẩn bị
-burst 0) và tại thời điểm \sig{i_burst_next} (lúc burst hiện tại vừa bắt tay xong \sig{AR}/\sig{AW}).
-Nhờ vậy, trong khi burst $k$ đang truyền dữ liệu trên bus \sig{R}/\sig{W}, AGEN đã tính xong xuôi thông số
-cho burst $k+1$ và khóa chặt vào flip-flop. Khi FSM cần phát burst mới, đường \sig{araddr}/\sig{arlen}
-đi thẳng từ thanh ghi ra bus AXI mà không qua bất kỳ tầng cộng/so sánh tổ hợp nào!
+\subsection{Kỹ thuật 4: Bộ đếm $(r, w)$ độc lập với Burst \& Ánh xạ Scratchpad (\sigc{i_wide})}
 
-\subsection{Kỹ thuật 4: Bộ đếm Scratchpad $(r, w)$ độc lập với Burst \& Bố cục Hẹp/Rộng}
-
-Một sự thật quan trọng: \textbf{việc cắt burst bên phía DRAM hoàn toàn độc lập với cấu trúc ô nhớ bên phía Scratchpad}.
-Ví dụ một burst 16 beat của ma trận A (mỗi hàng 8 word) sẽ chứa 2 hàng A; hay một burst chạm biên 4 KiB
-có thể bị chẻ làm 2 beat cuối hàng trước và 14 beat ở burst sau.
-
-Do đó, AGEN dùng một cặp bộ đếm riêng \sig{(r, w)} (chỉ tăng khi có xung \sig{i_word_next} — tức mỗi khi
-có 1 word thực sự truyền qua): mỗi lần \sig{w} đếm tới \sig{rwords - 1} thì quay về `0` và tăng hàng \sig{r}
-lên 1. Địa chỉ word logic gửi tới Scratchpad được ghép bit trực tiếp từ \sig{r} và \sig{w}:
+Việc cắt burst phía DRAM (16 beat hoặc chẻ tại biên 4 KiB) hoàn toàn độc lập với cấu trúc hàng trong
+Scratchpad. AGEN tách riêng cặp bộ đếm \sig{(r, w)} (dòng 134--141), chỉ tăng khi có xung \sig{i_word_next}
+(mỗi word truyền xong). Khi \sig{w == rwords - 1}, \sig{w} quay về 0 và \sig{r} tăng 1. Địa chỉ
+Scratchpad được tạo chỉ bằng phép ghép dây ở dòng 147:
 \[
-\text{\sig{o_spm_addr}} =
+\text{\sigc{o_spm_addr}} =
 \begin{cases}
-\sig{\{2'b00, r[4:0], w[2:0]\}} = r \times 8 + w & \text{khi \sig{i_wide = 0} (bố cục Hẹp: A, B, Y-INT8)} \\
-\sig{\{r[4:0], w[4:0]\}} = r \times 32 + w & \text{khi \sig{i_wide = 1} (bố cục Rộng: C-INT32, BIAS)}
+\text{\sigc{{2'b00, r[4:0], w[2:0]}}} = r \times 8 + w & \text{khi \sigc{i_wide = 0} (Hẹp: A, B, Y-INT8)} \\
+\text{\sigc{{r[4:0], w[4:0]}}} = r \times 32 + w & \text{khi \sigc{i_wide = 1} (Rộng: C-INT32, BIAS)}
 \end{cases}
 \]
+Riêng với \sig{FETCH} ($1 \times 16$ word), \sig{o_spm_addr} không dùng; DMA xuất \sig{o_word_idx = w[3:0]}
+($0 \dots 15$) để đánh số 16 word descriptor trả về Main FSM.
 
-\textbf{Tại sao lại ghép bit như vậy?}
-\begin{itemize}
-\item Với A, B, hoặc Y (INT8): một hàng tối đa 32 byte = \textbf{8 word} ($w \in [0..7]$, 3 bit). Dù hàng thực tế
-chỉ có 4 byte (1 word), SRAM vẫn cấp cố định mỗi hàng 8 ô nhớ (\sig{row * 8 + w}) để dùng hết $32 \times 8 = 256$
-word của bank A/B mà không cần phép nhân!
-\item Với C (INT32) hoặc BIAS: một hàng tối đa 32 phần tử INT32 = \textbf{32 word} ($w \in [0..31]$, 5 bit).
-SRAM cấp cố định mỗi hàng 32 ô nhớ (\sig{row * 32 + w}) để dùng hết $32 \times 32 = 1024$ word của bank C
-(riêng BIAS chỉ có 1 hàng nên \sig{r = 0}, nằm ở 32 word đầu `0..31`).
-\item Riêng với pha \sig{FETCH} ($1 \times 16$ word): \sig{o_spm_addr} không được dùng; thay vào đó DMA xuất
-\sig{o_word_idx = w[3:0]} (chạy từ `0` tới `15`) để Main FSM biết word vừa nhận là trường nào trong 16 word của descriptor.
-\end{itemize}
+\begin{figure}[H]\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[font=\small]
+  % Top box: 4KB split example
+  \draw[muted!50, fill=card, rounded corners=3pt] (0,2.55) rectangle (15.2,4.75);
+  \node[anchor=west, font=\bfseries\footnotesize, color=data] at (0.25,4.42) {Ví dụ cắt burst sát biên 4 KiB: \sigc{base = 0x8000_0FF8}, 1 đoạn liên tục 256 word (\sigc{MAX_BURST_BEATS = 16})};
+
+  \draw[brand, fill=brandsoft, line width=0.8pt] (0.35,3.15) rectangle (1.95,3.85);
+  \node[font=\bfseries\scriptsize, color=brand] at (1.15,3.5) {2 beat};
+  \node[anchor=west, font=\ttfamily\scriptsize, color=muted] at (0.3,2.85) {0x0FF8};
+
+  \draw[brand, dashed, line width=1.1pt] (2.05,2.75) -- (2.05,4.15);
+  \node[anchor=west, font=\bfseries\scriptsize, color=brand] at (2.15,4.05) {Vạch 4 KiB (0x1000)};
+
+  \draw[data, fill=datasoft, line width=0.8pt] (2.15,3.15) rectangle (11.35,3.85);
+  \node[font=\bfseries\footnotesize, color=data] at (6.75,3.5) {15 burst × 16 beat = 240 word};
+  \node[anchor=west, font=\ttfamily\scriptsize, color=muted] at (2.15,2.85) {0x1000};
+
+  \draw[okgreen, fill=okgreen!12, line width=0.8pt] (11.45,3.15) rectangle (14.85,3.85);
+  \node[font=\bfseries\scriptsize, color=okgreen] at (13.15,3.5) {Burst cuối: 14 beat};
+  \node[anchor=east, font=\ttfamily\scriptsize, color=muted] at (14.85,2.85) {0x13F8};
+
+  % Bottom-left: Narrow SRAM
+  \draw[data, fill=card, rounded corners=3pt, line width=0.7pt] (0,0) rectangle (7.4,2.25);
+  \node[anchor=west, font=\bfseries\footnotesize, color=data] at (0.2,1.92) {Bố cục Hẹp (\sigc{i_wide = 0}): A, B, Y-INT8};
+  \node[anchor=west, font=\ttfamily\scriptsize, color=ink] at (0.2,1.48) {o\_spm\_addr = \{2'b00, r[4:0], w[2:0]\}  (r×8 + w)};
+  \draw[muted!60, fill=cream, line width=0.6pt] (0.25,0.35) rectangle (1.65,1.05);
+  \node[font=\ttfamily\scriptsize, color=muted] at (0.95,0.7) {00 [9:8]};
+  \draw[data, fill=datasoft, line width=0.7pt] (1.75,0.35) rectangle (4.75,1.05);
+  \node[font=\ttfamily\scriptsize, color=data] at (3.25,0.7) {r[4:0] (hàng 0..31)};
+  \draw[brand, fill=brandsoft, line width=0.7pt] (4.85,0.35) rectangle (7.15,1.05);
+  \node[font=\ttfamily\scriptsize, color=brand] at (6.0,0.7) {w[2:0] (0..7)};
+
+  % Bottom-right: Wide SRAM
+  \draw[brand, fill=card, rounded corners=3pt, line width=0.7pt] (7.8,0) rectangle (15.2,2.25);
+  \node[anchor=west, font=\bfseries\footnotesize, color=brand] at (8.0,1.92) {Bố cục Rộng (\sigc{i_wide = 1}): C-INT32, BIAS};
+  \node[anchor=west, font=\ttfamily\scriptsize, color=ink] at (8.0,1.48) {o\_spm\_addr = \{r[4:0], w[4:0]\}  (r×32 + w)};
+  \draw[data, fill=datasoft, line width=0.7pt] (8.05,0.35) rectangle (11.45,1.05);
+  \node[font=\ttfamily\scriptsize, color=data] at (9.75,0.7) {r[4:0] (hàng 0..31)};
+  \draw[brand, fill=brandsoft, line width=0.7pt] (11.55,0.35) rectangle (14.95,1.05);
+  \node[font=\ttfamily\scriptsize, color=brand] at (13.25,0.7) {w[4:0] (word 0..31)};
+\end{tikzpicture}
+\end{adjustbox}
+\caption{Quy tắc cắt burst tránh biên 4 KiB và ánh xạ địa chỉ Scratchpad trong \sigc{gemm_dma_agen}}\label{fig:2-1}
+\end{figure}
 
 % =====================================================================
-\section{Kênh Đọc (\sig{gemm_dma_rd}): Đường thẳng Zero-Buffer \& Xử lý lỗi}\label{sec:3}
+\section{Kênh Đọc (\sigc{gemm_dma_rd}): Đường thẳng Zero-Buffer \& Xử lý lỗi}\label{sec:3}
 % =====================================================================
 
-\subsection{Tại sao Kênh Đọc KHÔNG cần FIFO?}
+\subsection{Tại sao Kênh Đọc KHÔNG cần FIFO đệm?}
 
-Nếu quan sát code, bạn sẽ thấy nhánh Đọc không có bất kỳ FIFO đệm nào: \sig{m_axi_rdata} nối thẳng tổ hợp
-ra \sig{o_spm_wr_data} (và \sig{o_desc_data}). Lý do xuất phát từ tính chất của Scratchpad và Main FSM:
+Trong \sig{gemm_dma_rd.sv}, \sig{m_axi_rdata} nối thẳng tổ hợp ra \sig{o_spm_wr_data} và \sig{o_desc_data},
+hoàn toàn không qua FIFO. Thiết kế này tận dụng hai đặc tính của hệ thống: (1) cổng ghi Scratchpad
+(\sig{i_spm_wr_ready}) \textbf{luôn bằng 1} (SRAM không có backpressure), và (2) bộ đệm descriptor của
+Main FSM nhận dữ liệu ngay tại chu kỳ \sig{o_desc_valid = 1}. Nhờ \sig{m_axi_rready = (state == RD_DATA) && i_spm_wr_ready},
+mỗi beat \sig{R} về tới là ghi thẳng vào SRAM/FSM ngay cạnh lên clock đó, đạt thông lượng \textbf{1 word/chu kỳ}
+với chi phí phần cứng tối thiểu.
+
+\subsection{Chu trình 4 trạng thái \& Tách luồng \sigc{FETCH} vs \sigc{LOAD_*}}
+
+FSM của \sig{gemm_dma_rd} dùng mã hóa One-Hot 4 flip-flop (\sig{RD_IDLE}, \sig{RD_ADDR}, \sig{RD_DATA}, \sig{RD_FIN}):
 \begin{itemize}
-\item Cổng ghi vào Scratchpad (\sig{i_spm_wr_ready}) luôn bằng 1 (SRAM một cổng ghi nhận dữ liệu ngay trong
-chu kỳ khi \sig{valid \&\& ready}, không có backpressure), và bộ đệm descriptor trong Main FSM cũng nhận ngay
-khi \sig{o_desc_valid = 1}.
-\item Kênh đọc nối thẳng \sig{m_axi_rready = (state == RD_DATA) \&\& i_spm_wr_ready}. Vì vậy ở điều kiện bình thường,
-mỗi chu kỳ có \sig{m_axi_rvalid = 1} là một word đi thẳng vào SRAM/FSM ngay tại cạnh lên clock đó, đạt thông lượng
-tối đa \textbf{1 word/chu kỳ} mà không tốn flip-flop làm FIFO.
+\item \textbf{Kiểm tra tham số tức thì tại \sig{RD_IDLE}:} Tổ hợp \sig{cmd_invalid} kiểm tra 4 điều kiện
+đóng: \sig{rows == 0}, \sig{rwords == 0}, \sig{stride[1:0] != 0}, \sig{base[1:0] != 0}. Nếu sai, kênh
+không gọi AGEN mà đặt \sig{err <= 1} nhảy thẳng \sig{RD_IDLE → RD_FIN} để báo \sig{o_rd_error = 1} ngay
+chu kỳ $t+1$ (0 giao dịch AXI, 0 ghi SRAM).
+\item \textbf{1 Burst Outstanding (\sig{RD_ADDR} ↔ \sig{RD_DATA}):} Tại \sig{RD_ADDR}, giữ \sig{arvalid = 1}
+tới khi \sig{arready = 1}; chốt \sig{exp <= i_agen_burst_beats}, \sig{got <= 0} và kích \sig{o_agen_burst_next}.
+Chỉ sau khi thấy \sig{m_axi_rlast} tại \sig{RD_DATA}, kênh mới quay lại \sig{RD_ADDR} (nếu còn burst,
+chưa lỗi, chưa abort).
+\item \textbf{Phân luồng tại \sig{RD_DATA}:} Khi có bắt tay \sig{r_fire} trong cửa sổ hợp lệ
+\sig{in_burst = (got < exp)}: nếu \sig{dst == 2'd3} (\sig{FETCH}) thì bật \sig{o_desc_valid}; ngược lại
+(\sig{dst = 0, 1, 2}) thì bật \sig{o_spm_wr_valid}. Hai ngõ ra loại trừ nhau tuyệt đối.
 \end{itemize}
 
-\subsection{Chu trình FSM 4 trạng thái và cơ chế 1 Burst Outstanding}
+\subsection{Xử lý lỗi \sigc{RRESP}, \sigc{RLAST} sớm và “Nuốt beat rác” khi \sigc{RLAST} muộn}
 
-FSM kênh đọc dùng mã hóa \textbf{One-Hot 4 flip-flop}: \sig{RD_IDLE} → \sig{RD_ADDR} → \sig{RD_DATA} → \sig{RD_FIN}.
+Tại dòng 80--84 của \sig{gemm_dma_rd.sv}, tổ hợp \sig{beat_err} bắt trọn cả 3 dạng lỗi AXI trên kênh \sig{R}:
 
+\begin{Verbatim}[frame=leftline,framerule=2pt,rulecolor=\color{brand},xleftmargin=6pt,samepage=true]
+assign in_burst = (got < exp);
+assign got_next = in_burst ? (got + 9'd1) : exp;
+assign beat_err = (m_axi_rresp != 2'b00) ||
+                  (m_axi_rlast && (got_next < exp)) ||   // RLAST đến sớm
+                  (!m_axi_rlast && (got_next == exp));   // RLAST đến muộn
+\end{Verbatim}
+
+\begin{itemize}
+\item \textbf{Lỗi \sig{rresp != 0} (\sig{SLVERR}/\sig{DECERR}):} Đặt \sig{err <= 1}. Beat lỗi trong cửa sổ
+\sig{in_burst} vẫn bị ghi vào SRAM do đường tổ hợp trực tiếp, nhưng DMA ngừng phát \sig{AR} mới và báo
+\sig{o_rd_error = 1} để Main FSM hủy job đó.
+\item \textbf{\sig{rlast} đến sớm (\sig{got_next < exp}):} Slave ngắt burst sớm hơn \sig{ARLEN + 1}. FSM
+bật \sig{err <= 1}, kết thúc burst ngay tại beat đó và chuyển sang \sig{RD_FIN} báo lỗi.
+\item \textbf{\sig{rlast} đến muộn (\sig{got_next == exp} nhưng \sig{!m_axi_rlast}):} Theo luật AXI, master
+\textbf{không được bỏ ngang} kênh \sig{R} khi chưa thấy \sig{rlast}. Nhờ kẹp \sig{got} tại \sig{exp},
+\sig{in_burst} trở về 0 ở mọi beat thừa sau đó: \sig{o_spm_wr_valid}, \sig{o_desc_valid} và
+\sig{o_agen_word_next} đều tự động bị khóa về 0, trong khi \sig{m_axi_rready} vẫn giữ 1 để
+\textbf{``nuốt sạch'' toàn bộ beat rác} tới khi thấy \sig{m_axi_rlast = 1}, rồi mới ra \sig{RD_FIN} báo lỗi.
+\end{itemize}
+
+\subsection{Cơ chế Abort trên Kênh Đọc (\sigc{i_rd_abort})}
+Khi \sig{i_rd_abort = 1} (giữ mức hoặc xung 1 chu kỳ) lúc kênh đang bận, \sig{abort_seen <= 1} được chốt.
+Burst đang nhận ở \sig{RD_DATA} vẫn chạy trọn vẹn tới \sig{rlast} để giữ sạch giao thức AXI, chỉ chặn
+chuyển sang \sig{RD_ADDR} phát burst mới. \textbf{Abort đơn thuần không phải lỗi}: nếu không gặp \sig{err},
+lệnh kết thúc bằng \sig{o_rd_done = 1}; nếu vừa lỗi vừa abort, lỗi được ưu tiên báo \sig{o_rd_error = 1}.
+
+% =====================================================================
+\section{Kênh Ghi (\sigc{gemm_dma_wr}) \& Đường ống Credit–\sigc{WFIFO}}\label{sec:4}
+% =====================================================================
+
+\subsection{Vì sao Kênh Ghi bắt buộc phải có \sigc{gemm_dma_wfifo} (4 × 32-bit)?}
+
+Kênh Ghi (\sig{STORE_C}) phải chèn \sig{gemm_dma_wfifo} giữa Scratchpad và bus AXI \sig{W} vì hai ràng buộc
+vật lý đối nghịch nhau:
 \begin{enumerate}
-\item \textbf{\sig{RD_IDLE} (Kiểm tra tham số tức thì):} Khi nhận xung \sig{i_rd_start}, ngay trong tổ hợp
-kiểm tra 4 điều kiện lỗi cơ bản (\sig{cmd_invalid}): \sig{rows == 0}, \sig{rwords == 0}, \sig{stride[1:0] != 0}
-(không chia hết cho 4), hoặc \sig{base[1:0] != 0} (không căn 4 byte). Nếu vi phạm → không kích hoạt AGEN,
-bật \sig{err <= 1} và nhảy thẳng sang \sig{RD_FIN} để báo \sig{o_rd_error = 1} ngay ở chu kỳ $t+1$ (0 giao dịch bus).
-Nếu hợp lệ → chốt \sig{dst}, \sig{bank}, kích \sig{o_agen_load} và vào \sig{RD_ADDR}.
-\item \textbf{\sig{RD_ADDR} (Phát địa chỉ đọc):} Giữ \sig{m_axi_arvalid = 1} với \sig{araddr = o_burst_addr}
-và \sig{arlen = o_burst_beats - 1} tới khi thấy \sig{m_axi_arready = 1}. Ngay tại chu kỳ bắt tay \sig{AR} đó:
-(a) chốt số beat kỳ vọng \sig{exp <= i_agen_burst_beats} và đặt \sig{got <= 0}; (b) kích \sig{o_agen_burst_next}
-để AGEN tính trước burst kế tiếp; (c) chuyển sang \sig{RD_DATA}. Nhờ chỉ chuyển sang \sig{RD_ADDR} tiếp theo
-sau khi burst hiện tại đã thấy \sig{rlast}, kênh đọc đảm bảo tối đa \textbf{1 burst outstanding}.
-\item \textbf{\sig{RD_DATA} (Nhận beat & Phân luồng):} Mỗi khi bắt tay \sig{r_fire = m_axi_rvalid \&\& m_axi_rready}:
-\begin{itemize}
-\item Nếu \sig{got < exp} (\sig{in_burst = 1}): đẩy dữ liệu ra \sig{o_desc_*} (nếu \sig{dst == 3}) hoặc \sig{o_spm_wr_*}
-(nếu \sig{dst != 3}), đồng thời kích \sig{o_agen_word_next} để tăng tọa độ \sig{(r, w)}.
-\item Nếu thấy \sig{m_axi_rlast = 1}, burst kết thúc: chỉ quay lại \sig{RD_ADDR} để phát burst tiếp theo nếu
-đồng thời thỏa 3 điều kiện: \sig{i_agen_has_burst} (còn burst), chưa có lỗi \sig{!(err || beat_err)}, và chưa
-bị hủy \sig{!(abort_seen || i_rd_abort)}. Ngược lại chuyển sang \sig{RD_FIN}.
-\end{itemize}
-\item \textbf{\sig{RD_FIN}:} Phát đúng 1 xung \sig{o_rd_error} (nếu \sig{err = 1}) hoặc \sig{o_rd_done} (nếu \sig{err = 0}),
-rồi quay về \sig{RD_IDLE} hạ \sig{o_rd_busy}.
+\item \textbf{Độ trễ đọc SRAM là 1 chu kỳ (\sig{SRAM_RD_LAT = 1}):} Chu kỳ $t$ phát \sig{o_spm_rd_valid},
+tới chu kỳ $t+1$ dữ liệu \sig{i_spm_rd_rdata} mới quay về.
+\item \textbf{Luật đóng băng payload AXI4 (\sig{AS-01}):} Slave có thể kéo \sig{m_axi_wready = 0} đột ngột.
+Khi \sig{wvalid = 1 && wready = 0}, \sig{m_axi_wdata} phải đứng yên tuyệt đối. Không có FIFO ở giữa, word
+vừa đọc từ SRAM ở chu kỳ trước sẽ bị thất thoát khi kênh \sig{W} bị stall.
 \end{enumerate}
 
-\subsection{Xử lý lỗi tinh vi: \sig{rresp}, \sig{rlast} sớm và ``Nuốt beat rác'' khi \sig{rlast} muộn}
+\subsection{Kỹ thuật Registered Head trong \sigc{gemm_dma_wfifo.sv}}
 
-Trong thực tế bus AXI có thể gặp slave lỗi, phản hồi sai số lượng beat. \sig{gemm_dma_rd} xử lý cả 3 kịch bản lỗi
-ở tổ hợp \sig{beat_err} mà không bao giờ làm treo bus:
-\begin{itemize}
-\item \textbf{Lỗi \sig{rresp != 2'b00} (SLVERR/DECERR):} Đánh dấu \sig{err <= 1}. Lưu ý: beat bị lỗi trong
-cửa sổ \sig{in_burst} vẫn được ghi vào SRAM (vì đường ghi SRAM là tổ hợp trực tiếp từ \sig{m_axi_rdata}),
-nhưng vì \sig{err = 1} nên DMA dừng phát \sig{AR} mới, nhận cho hết burst hiện tại rồi báo \sig{o_rd_error};
-Main FSM sẽ hủy job lỗi và không bao giờ dùng vùng SRAM đó.
-\item \textbf{Lỗi \sig{rlast} đến sớm (\sig{m_axi_rlast \&\& (got_next < exp)}):} Slave ngắt burst trước khi
-đủ \sig{exp} beat. Vì \sig{m_axi_rlast = 1}, FSM đánh \sig{err <= 1} và kết thúc burst ngay tại đó, không phát
-burst tiếp theo và nhảy ra \sig{RD_FIN} báo lỗi.
-\item \textbf{Lỗi \sig{rlast} đến muộn (\sig{!m_axi_rlast \&\& (got_next == exp)}):} Đây là ca rất dễ làm treo
-AXI nếu xử lý ẩu! Theo luật AXI, master \textbf{không được phép bỏ dở} một burst đang nhận trên kênh \sig{R}
-khi chưa thấy \sig{rlast}. Trong code, \sig{got} bị kẹp không tăng quá \sig{exp} (\sig{got_next = in_burst ? got+1 : exp}).
-Ở các beat thừa sau đó: \sig{in_burst} trở thành `0`, nên \sig{o_spm_wr_valid}, \sig{o_desc_valid} và
-\sig{o_agen_word_next} đều bị khóa về `0`, trong khi \sig{m_axi_rready} vẫn giữ `1` để \textbf{``nuốt sạch''}
-các beat rác cho tới khi slave chịu bật \sig{m_axi_rlast = 1}! Sau đó DMA mới thoát ra \sig{RD_FIN} báo \sig{o_rd_error}.
-\end{itemize}
+Ngoài mảng vòng \sig{mem[0:3]}, \sig{gemm_dma_wfifo} duy trì một thanh ghi đầu ra chuyên dụng \sig{head}
+(\sig{o_head} nối thẳng ra \sig{m_axi_wdata}):
 
-\subsection{Cơ chế Abort trên Kênh Đọc}
-Tín hiệu \sig{i_rd_abort} (dù chỉ là xung 1 chu kỳ hay giữ mức) được chốt vào \sig{abort_seen <= 1} bất cứ
-lúc nào khi kênh đang bận. Burst hiện tại (đã phát \sig{AR}) luôn được nhận trọn vẹn tới \sig{rlast} để
-đúng giao thức AXI; sau đó điều kiện chuyển \sig{RD_DATA → RD_ADDR} bị chặn lại và kênh nhảy sang \sig{RD_FIN}.
-Đặc biệt: \textbf{Abort tự nó không phải lỗi} — nếu không gặp lỗi AXI nào, lệnh bị abort kết thúc bằng
-\sig{o_rd_done = 1}; nếu vừa bị abort vừa dính lỗi AXI thì lỗi được ưu tiên (\sig{o_rd_error = 1}).
+\begin{Verbatim}[frame=leftline,framerule=2pt,rulecolor=\color{brand},xleftmargin=6pt,samepage=true]
+if ((cnt == 3'd0) && i_push)          head <= i_din;            // FIFO rỗng: bypass vào head
+else if (i_pop) begin
+  if ((cnt == 3'd1) && i_push)        head <= i_din;            // Pop cuối trùng Push: bypass
+  else if (cnt > 3'd1)                head <= mem[rd_ptr + 1];  // Đẩy phần tử kế lên head
+end
+\end{Verbatim}
 
-% =====================================================================
-\section{Kênh Ghi (\sig{gemm_dma_wr}) \& Đường ống Credit--\sig{WFIFO}}\label{sec:4}
-% =====================================================================
+Nhờ đó \sig{m_axi_wdata} xuất trực tiếp từ flip-flop \sig{head} (không qua mux đọc mảng). Độ sâu
+\sig{WFIFO_DEPTH = 4} vừa khít che độ trễ khép vòng 2 chu kỳ (đọc SRAM + nạp \sig{head}) để giữ thông
+lượng liên tục \textbf{1 beat/chu kỳ}.
 
-\subsection{Vì sao Kênh Ghi phức tạp hơn hẳn Kênh Đọc?}
+\subsection{Cơ chế Credit 1-bit \sigc{inflight} (Quyết định D-08)}
 
-Kênh Ghi (\sig{STORE_C}) đọc dữ liệu từ Scratchpad (bank C) để đẩy lên kênh \sig{W} của AXI4. Có hai
-rào cản phần cứng khiến kênh Ghi \textbf{bắt buộc phải có bộ đệm \sig{gemm_dma_wfifo} và cơ chế Credit}:
-\begin{enumerate}
-\item \textbf{SRAM đọc có độ trễ 1 chu kỳ (\sig{SRAM_RD_LAT = 1}):} Chu kỳ $t$ DMA phát \sig{o_spm_rd_valid = 1},
-thì tới chu kỳ $t+1$ dữ liệu \sig{i_spm_rd_rdata} mới xuất hiện cùng \sig{i_spm_rd_rvalid = 1}.
-\item \textbf{Luật giữ ổn định kênh \sig{W} của AXI4:} Slave có thể kéo \sig{m_axi_wready = 0} đột ngột.
-Khi \sig{m_axi_wvalid = 1} mà \sig{wready = 0}, \sig{m_axi_wdata} bắt buộc phải giữ nguyên bất biến. Nếu
-không có FIFO ở giữa, word dữ liệu mà SRAM vừa lỡ đọc từ chu kỳ trước trả về ngay lúc \sig{wready = 0}
-sẽ không có chỗ chứa và bị mất!
-\end{enumerate}
-
-\subsection{Giải phẫu \sig{gemm_dma_wfifo}: Kỹ thuật Registered Head}
-
-\sig{gemm_dma_wfifo} là FIFO đồng bộ sâu \textbf{4 phần tử × 32 bit}. Điểm đắt giá nhất trong 72 dòng
-code của file này là thanh ghi \sig{head} riêng biệt (Registered Output Head):
-\begin{itemize}
-\item Thay vì đọc tổ hợp \sig{mem[rd_ptr]} đẩy thẳng ra \sig{m_axi_wdata}, WFIFO duy trì một flip-flop
-\sig{head} luôn giữ sẵn giá trị đầu hàng đợi để nối thẳng ra \sig{m_axi_wdata = i_wfifo_head}.
-\item Khi FIFO rỗng (\sig{cnt == 0}) và có dữ liệu mới đẩy vào (\sig{i_push}): dữ liệu đó được bypass
-nạp thẳng vào \sig{head} luôn trong cùng cạnh clock (đồng thời ghi vào \sig{mem[wr_ptr]}).
-\item Khi có \sig{i_pop} (bắt tay kênh \sig{W}): nếu đúng lúc đó chỉ còn 1 phần tử và vừa có \sig{i_push} mới
-(\sig{cnt == 1 \&\& i_push}), dữ liệu mới nạp thẳng vào \sig{head}; ngược lại nếu \sig{cnt > 1}, phần tử
-kế tiếp từ \sig{mem[rd_ptr + 1]} được đẩy lên \sig{head}.
-\item \emph{Tại sao chọn \sig{WFIFO_DEPTH = 4}?} Vì vòng lặp đọc SRAM (1 chu kỳ) + đẩy vào FIFO/head (1 chu kỳ)
-có trễ khép vòng 2 chu kỳ; độ sâu 4 là công suất lũy thừa 2 nhỏ nhất vừa đủ giữ đường ống chạy đạt thông lượng
-tối đa \textbf{1 beat/chu kỳ} mà không bị bong bóng (bubble), đồng thời cách ly hoàn toàn đường SRAM khỏi
-đường \sig{m_axi_wdata}.
-\end{itemize}
-
-\subsection{Cơ chế Credit 1-bit \sig{inflight} (Quyết định D-08)}
-
-Để đọc trước dữ liệu từ SRAM lấp đầy WFIFO mà \textbf{không bao giờ làm tràn WFIFO} dù \sig{wready = 0}
-kéo dài, \sig{gemm_dma_wr} dùng công thức Credit cực kỳ chặt chẽ:
+Để đọc trước dữ liệu từ SRAM đổ đầy WFIFO mà \textbf{không bao giờ tràn FIFO} dù \sig{wready = 0} kéo
+dài vô hạn, \sig{gemm_dma_wr.sv} (dòng 130, 216--217) dùng công thức Credit:
 \[
-\text{\sig{o_spm_rd_valid}} = (\text{state == \sig{WR_BURST}}) \;\wedge\; (\text{\sig{rd_left}} > 0) \;\wedge\; \Big(\text{\sig{i_wfifo_cnt}} + \text{\sig{inflight}} < \text{\sig{WFIFO_DEPTH}}\Big)
+\text{\sigc{o_spm_rd_valid}} = (\text{state} == \text{\sigc{WR_BURST}}) \;\wedge\; (\text{\sigc{rd_left}} > 0) \;\wedge\; \Big(\text{\sigc{i_wfifo_cnt}} + \text{\sigc{inflight}} < 4\Big)
 \]
-Trong đó \sig{inflight <= spm_rd_fire} là một thanh ghi 1-bit duy nhất ghi nhớ rằng \emph{``ở chu kỳ ngay trước đó
-ta đã gửi 1 lệnh đọc vào SRAM, và word đó đang bay trên đường về để cộng thêm vào FIFO ở chu kỳ này''}.
-Nhờ tính cả \sig{inflight} (1 word đang trên đường về) cộng với số word hiện có trong FIFO (\sig{i_wfifo_cnt}),
-tổng số word thực tế chiếm dụng trong FIFO không bao giờ vượt quá `4`.
+Vì SRAM trả dữ liệu sau đúng 1 chu kỳ, tại mọi thời điểm có tối đa \textbf{1 yêu cầu đọc đang bay trên
+đường về}, được ghi nhớ bằng 1 flip-flop \sig{inflight <= spm_rd_fire}. Tổng \sig{i_wfifo_cnt + inflight}
+chính xác là số ô nhớ đã được ``đặt chỗ'' trong WFIFO, bảo đảm 100\% không tràn (\sig{AS-07}, \sig{AS-09}).
 
-\subsection{FSM 5 trạng thái, Đường ống 4 chu kỳ và 3 luồng song song trong \sig{WR_BURST}}
+\subsection{FSM 5 trạng thái, Đường ống 4 chu kỳ \& 3 luồng song song trong \sigc{WR_BURST}}
 
-FSM kênh ghi gồm 5 trạng thái One-Hot: \sig{WR_IDLE} → \sig{WR_NEXT} → \sig{WR_BURST} → \sig{WR_RESP} → \sig{WR_FIN}.
+\begin{figure}[H]\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[font=\small]
+  % Top: RD FSM
+  \draw[data, fill=card, rounded corners=3pt, line width=0.8pt] (0,3.15) rectangle (15.2,5.85);
+  \node[anchor=west, font=\bfseries\footnotesize, color=data] at (0.25,5.52) {FSM Kênh Đọc (\sigc{gemm_dma_rd} — 4 trạng thái One-Hot)};
 
-\textbf{Tại sao có trạng thái \sig{WR_NEXT} và độ trễ khởi động 4 chu kỳ?}
-Khác với kênh đọc nhảy thẳng vào \sig{RD_ADDR}, kênh ghi đi qua 1 chu kỳ đệm \sig{WR_NEXT} (tại $t+1$ sau
-\sig{i_wr_start}) để chốt kiểm tra điều kiện dừng \sig{wr_stop = err || abort_seen || i_wr_abort || !i_agen_has_burst},
-nạp thông số burst vào các thanh ghi (\sig{awaddr}, \sig{awlen}, \sig{aw_pend <= 1}, \sig{w_left}, \sig{rd_left})
-và kích \sig{o_agen_burst_next}. Điều này tạo nên đường ống rất rõ ràng (khớp hình 7-1 trong spec):
+  \node[blkc, minimum width=2.4cm, minimum height=0.95cm] (ri) at (1.7,4.2) {\sigc{RD_IDLE}\\{\scriptsize \sigc{o_rd_busy=0}}};
+  \node[blkd, minimum width=2.4cm, minimum height=0.95cm] (ra) at (5.4,4.2) {\sigc{RD_ADDR}\\{\scriptsize \sigc{ARVALID=1}}};
+  \node[blkd, minimum width=2.4cm, minimum height=0.95cm] (rd) at (9.1,4.2) {\sigc{RD_DATA}\\{\scriptsize \sigc{RREADY=1}}};
+  \node[blkn, minimum width=2.4cm, minimum height=0.95cm] (rf) at (13.2,4.2) {\sigc{RD_FIN}\\{\scriptsize done / err}};
+
+  \draw[dat] (ri.east) -- node[above, lbl, color=data] {start ok} (ra.west);
+  \draw[dat] (ra.east) -- node[above, lbl, color=data] {\sigc{arready}} (rd.west);
+  \draw[ctl] (rd.east) -- node[above, lbl, color=brand] {\sigc{rlast} \& dừng} (rf.west);
+  \draw[->, draw=okgreen, line width=0.9pt] (rd.south) -- (9.1,3.45) -- node[below, lbl, color=okgreen] {\sigc{rlast} \& còn burst \& !err \& !abort} (5.4,3.45) -- (ra.south);
+  \draw[ctl, dashed] (ri.north) -- (1.7,5.05) -- node[above, lbl, color=brand] {\sigc{cmd_invalid} (báo lỗi ngay $t+1$)} (13.2,5.05) -- (rf.north);
+
+  % Bottom: WR FSM
+  \draw[brand, fill=card, rounded corners=3pt, line width=0.8pt] (0,0) rectangle (15.2,2.8);
+  \node[anchor=west, font=\bfseries\footnotesize, color=brand] at (0.25,2.47) {FSM Kênh Ghi (\sigc{gemm_dma_wr} — 5 trạng thái One-Hot)};
+
+  \node[blkc, minimum width=1.95cm, minimum height=0.95cm] (wi) at (1.3,1.15) {\sigc{WR_IDLE}\\{\scriptsize \sigc{o_wr_busy=0}}};
+  \node[blkd, minimum width=1.95cm, minimum height=0.95cm] (wn) at (4.1,1.15) {\sigc{WR_NEXT}\\{\scriptsize chọn burst}};
+  \node[blkd, minimum width=2.15cm, minimum height=0.95cm] (wb) at (7.35,1.15) {\sigc{WR_BURST}\\{\scriptsize AW + SPM + W}};
+  \node[blkd, minimum width=2.0cm, minimum height=0.95cm] (wr) at (10.75,1.15) {\sigc{WR_RESP}\\{\scriptsize chờ BVALID}};
+  \node[blkn, minimum width=1.95cm, minimum height=0.95cm] (wf) at (13.85,1.15) {\sigc{WR_FIN}\\{\scriptsize done / err}};
+
+  \draw[dat] (wi.east) -- (wn.west);
+  \draw[dat] (wn.east) -- node[above, font=\tiny, color=data] {\sigc{!wr_stop}} (wb.west);
+  \draw[dat] (wb.east) -- node[above, font=\tiny, color=data] {AW\&W xong} (wr.west);
+  \draw[->, draw=okgreen, line width=0.9pt] (wr.south) -- (10.75,0.35) -- node[below, lbl, color=okgreen] {\sigc{m_axi_bvalid} (kiểm \sigc{bresp} rồi quay lại \sigc{WR_NEXT})} (4.1,0.35) -- (wn.south);
+  \draw[ctl, dashed] (wn.north) -- (4.1,2.0) -- node[above, lbl, color=brand] {\sigc{wr_stop = err || abort || !has_burst}} (13.85,2.0) -- (wf.north);
+\end{tikzpicture}
+\end{adjustbox}
+\caption{Sơ đồ máy trạng thái One-Hot của kênh đọc (\sigc{u_rd}) và kênh ghi (\sigc{u_wr})}\label{fig:4-1}
+\end{figure}
+
+Khác với kênh đọc, \sig{gemm_dma_wr} có thêm trạng thái \sig{WR_NEXT} (tại $t+1$) làm cầu nối kiểm tra
+\sig{wr_stop} và nạp thông số burst vào thanh ghi (\sig{awaddr}, \sig{awlen}, \sig{aw_pend <= 1},
+\sig{w_left}, \sig{rd_left}). Nhờ vậy hình thành \textbf{đường ống khởi động 4 chu kỳ}:
+
+\begin{figure}[H]\centering
+\begin{wave}{11}{-13.2}
+\sname{0}{i\_wr\_start}      \pulse{0}{-0.2} \lo{1}{11}{-0.2}
+\sname{-1.3}{u\_wr state}    \bus{0}{1}{-1.3}{IDLE} \bus{1}{2}{-1.3}{NEXT} \bus{2}{8}{-1.3}{WR\_BURST} \bus{8}{9}{-1.3}{RESP} \bus{9}{10}{-1.3}{NEXT} \bus{10}{11}{-1.3}{FIN}
+\sname{-2.6}{m\_axi\_awvalid}\lo{0}{2}{-2.8} \hi{2}{4}{-2.8} \lo{4}{11}{-2.8}
+\sname{-3.9}{o\_spm\_rd\_valid}\lo{0}{2}{-4.1} \hi{2}{6}{-4.1} \lo{6}{11}{-4.1}
+\sname{-5.2}{i\_spm\_rd\_rvalid}\lo{0}{3}{-5.4} \hi{3}{7}{-5.4} \lo{7}{11}{-5.4}
+\sname{-6.5}{u\_wfifo head}  \bus{4}{5}{-6.5}{d0} \bus{5}{6}{-6.5}{d1} \bus{6}{7}{-6.5}{d2} \bus{7}{8}{-6.5}{d3}
+\sname{-7.8}{m\_axi\_wvalid} \lo{0}{4}{-8.0} \hi{4}{8}{-8.0} \lo{8}{11}{-8.0}
+\sname{-9.1}{m\_axi\_wlast}  \lo{0}{7}{-9.3} \hi{7}{8}{-9.3} \lo{8}{11}{-9.3}
+\sname{-10.4}{m\_axi\_bvalid}\lo{0}{8}{-10.6} \hi{8}{9}{-10.6} \lo{9}{11}{-10.6}
+\sname{-11.7}{o\_wr\_done}   \lo{0}{10}{-11.9} \pulse{10}{-11.9}
+\end{wave}
+\caption{Đường ống 4 chu kỳ của Kênh Ghi cho burst 4 beat (\sigc{awready} trễ 1 chu kỳ, \sigc{wready = 1}):
+\sigc{i_wr_start} tại $t=0$ → \sigc{awvalid} và lần đọc SRAM đầu tiên tại $t=2$ → SRAM trả về tại $t=3$
+→ beat \sigc{W} đầu tiên tại $t=4$ → \sigc{o_wr_done} tại $t=10$}\label{fig:4-2}
+\end{figure}
+
+Bên trong \sig{WR_BURST}, có \textbf{3 tiến trình chạy song song độc lập}: (1) phát \sig{AW} tới khi
+\sig{awready = 1}; (2) đọc SRAM theo credit (\sig{rd_left--}); (3) phát \sig{W} từ \sig{u_wfifo} (\sig{w_left--}).
+
+\begin{notebox}[Điểm quan trọng: Kênh W KHÔNG chờ AWREADY!]
+Biểu thức \sig{m_axi_wvalid = (state == WR_BURST) && !i_wfifo_empty && (w_left > 0)} không phụ thuộc
+\sig{aw_pend} hay \sig{m_axi_awready}. Trong AXI4, dữ liệu ghi (\sig{W}) được phép đi trước địa chỉ
+(\sig{AW}). Nhờ điều kiện chuyển sang \sig{WR_RESP} là \sig{if (aw_done_now && w_done_now)}, DMA xử lý
+trơn tru cả 3 trường hợp: \sig{AW} xong trước \sig{WLAST}, bắt tay cùng 1 chu kỳ, hoặc \sig{WLAST} xong
+trước rồi mới đợi \sig{awready}.
+\end{notebox}
+
+\subsection{Phản hồi \sigc{BRESP}, Abort ở biên burst \& Tự dọn \sigc{WFIFO}}
 \begin{itemize}
-\item \textbf{Chu kỳ $t$:} Nhận \sig{i_wr_start = 1} tại \sig{WR_IDLE}, kích \sig{o_agen_load}.
-\item \textbf{Chu kỳ $t+1$ (\sig{WR_NEXT}):} Nạp thông số burst 0 từ AGEN; chuyển sang \sig{WR_BURST}.
-\item \textbf{Chu kỳ $t+2$ (\sig{WR_BURST}):} Đồng thời bật \sig{m_axi_awvalid = 1} VÀ phát yêu cầu đọc SRAM đầu tiên (\sig{o_spm_rd_valid = 1}).
-\item \textbf{Chu kỳ $t+3$:} SRAM trả về word đầu tiên (\sig{i_spm_rd_rvalid = 1}) → đẩy vào \sig{u_wfifo} (nạp vào \sig{head}).
-\item \textbf{Chu kỳ $t+4$:} \sig{i_wfifo_empty} xuống `0` → \sig{m_axi_wvalid = 1} phát beat \sig{W} đầu tiên, sau đó bắn liên tục 1 beat/chu kỳ!
-\end{itemize}
-
-\textbf{Ba việc chạy song song độc lập bên trong \sig{WR_BURST}:}
-\begin{enumerate}
-\item \textbf{Kênh \sig{AW}:} Giữ \sig{m_axi_awvalid = aw_pend} tới khi thấy \sig{m_axi_awready = 1} thì hạ \sig{aw_pend <= 0}.
-\item \textbf{Đọc SRAM:} Tự động kéo word từ bank C nạp vào WFIFO miễn là còn \sig{rd_left > 0} và còn credit.
-\item \textbf{Kênh \sig{W}:} Phát \sig{m_axi_wvalid = !i_wfifo_empty \&\& (w_left > 0)} và \sig{m_axi_wlast = (w_left == 1)}.
-\textbf{Điểm cực kỳ quan trọng:} kênh \sig{W} \textbf{KHÔNG chờ \sig{awready}}! Ngay cả khi slave kéo
-\sig{awready = 0} suốt 20 chu kỳ, dữ liệu từ SRAM vẫn chảy qua WFIFO ra kênh \sig{W} bình thường (AXI4 cho phép \sig{W} đi trước \sig{AW}).
-\end{enumerate}
-
-Nhờ cách viết điều kiện hội tụ \sig{if (aw_done_now \&\& w_done_now) state <= WR_RESP;}, FSM xử lý chuẩn xác
-cả 3 tình huống: (i) \sig{AW} xong trước \sig{WLAST}, (ii) \sig{AW} và \sig{WLAST} bắt tay cùng một chu kỳ,
-và (iii) \sig{WLAST} xong trước rồi nằm chờ \sig{awready} lên 1.
-
-\subsection{Phản hồi \sig{BRESP}, Abort ở biên burst và Xóa WFIFO}
-\begin{itemize}
-\item Tại \sig{WR_RESP}, \sig{m_axi_bready} luôn cố định bằng `1`. Khi nhận \sig{m_axi_bvalid = 1}: nếu
-\sig{m_axi_bresp != 2'b00} thì bật \sig{err <= 1}, rồi quay về \sig{WR_NEXT}. Chỉ sau khi nhận xong \sig{B}
-của burst trước mới xét burst tiếp theo → đảm bảo tối đa \textbf{1 burst ghi outstanding}.
-\item \textbf{Abort ở biên burst:} Một burst một khi đã bước vào \sig{WR_BURST} là đã cam kết — nó bắt buộc
-phải gửi đủ cả \sig{AW}, đủ \sig{W} tới \sig{WLAST} và nhận phản hồi \sig{B}. Cờ \sig{abort_seen} chỉ
-được kiểm tra ở \sig{WR_NEXT} (\sig{wr_stop}) để ngừng không phát burst kế tiếp.
-\item \textbf{Xóa WFIFO (\sig{o_wfifo_clr}):} Bình thường khi chạy xong êm đẹp (\sig{done}), toàn bộ beat đã
-bắn hết nên FIFO tự rỗng. Nhưng nếu dừng do \sig{err}, \sig{abort_seen} (ví dụ abort trong \sig{WR_NEXT}), hoặc
-\sig{i_soft_clr}, tín hiệu \sig{o_wfifo_clr} sẽ xóa sạch con trỏ và \sig{cnt} của WFIFO về `0` ở \sig{WR_FIN}
-để không rò rỉ dữ liệu thừa sang lệnh sau.
+\item \textbf{1 Burst Ghi Outstanding (\sig{WR_RESP}):} \sig{m_axi_bready = 1} cố định. Khi \sig{m_axi_bvalid = 1},
+kiểm tra \sig{m_axi_bresp != 2'b00} → \sig{err <= 1} rồi quay về \sig{WR_NEXT}; tại đó \sig{wr_stop} đẩy
+FSM ra \sig{WR_FIN} không phát burst mới.
+\item \textbf{Abort ở biên burst:} Burst đã vào \sig{WR_BURST} là \textbf{đã cam kết}, phải chạy xong đủ
+\sig{AW}, \sig{W} tới \sig{WLAST} và nhận \sig{B}. \sig{abort_seen} chỉ xét tại \sig{WR_NEXT} (\sig{AS-06}).
+\item \textbf{Dọn sạch WFIFO (\sig{o_wfifo_clr}):} Nếu dừng do \sig{err}, \sig{abort_seen} hoặc \sig{i_soft_clr},
+dòng 205 bật \sig{o_wfifo_clr} xóa sạch con trỏ và \sig{cnt} về 0 để không tồn đọng dữ liệu rác sang lệnh sau.
 \end{itemize}
 
 % =====================================================================
@@ -344,38 +454,29 @@ bắn hết nên FIFO tự rỗng. Nhưng nếu dừng do \sig{err}, \sig{abort_
 % =====================================================================
 
 \subsection{Tách 2 loại Flip-Flop theo Quyết định D-21}
-Nếu đọc kỹ cả 4 file con của DMA, bạn sẽ thấy một cấu trúc lặp lại rất nhất quán: mỗi module đều tách
-làm \textbf{2 khối \sig{always_ff} riêng biệt}:
-\begin{itemize}
-\item \textbf{Khối thanh ghi dữ liệu/địa chỉ (\sig{always_ff @(posedge clk)} — KHÔNG có reset):} Gồm \sig{seg_base},
-\sig{cur_addr} (AGEN), \sig{awaddr} (WR), và mảng nhớ \sig{mem[0:3]} + thanh ghi \sig{head} (WFIFO).
-\emph{Lý do:} Các thanh ghi này luôn được nạp giá trị hợp lệ trước khi dùng (\sig{i_load}, \sig{WR_NEXT}, \sig{i_push}).
-Không nối chân \sig{rst_n} vào chúng giúp giảm tải fanout cho mạng reset, tiết kiệm LUT/tài nguyên định tuyến
-trên FPGA (hoặc cho phép suy diễn SRAM/register hiệu quả hơn).
-\item \textbf{Khối thanh ghi trạng thái/điều khiển (\sig{always_ff @(posedge clk or negedge rst_n)} — CÓ reset và \sig{i_soft_clr}):}
-Gồm các thanh ghi trạng thái One-Hot, \sig{err}, \sig{abort_seen}, \sig{aw_pend}, \sig{inflight}, bộ đếm
-\sig{r/w/seg_left/w_left/rd_left/got/exp} và con trỏ FIFO. Tất cả đều có nhánh \sig{else if (i_soft_clr)}
-để xóa đồng bộ về trạng thái rảnh chỉ trong đúng 1 chu kỳ.
-\end{itemize}
+
+Cả 4 module con của DMA đều chia thanh ghi thành 2 khối \sig{always_ff} tách biệt:
+
+\begin{spectable}{|L{0.27}|L{0.35}|L{0.38}|}{Phân loại Flip-Flop theo Quyết định D-21 trong mã nguồn DMA}{tab:5-1}{\textbf{Nhóm Flip-Flop} & \textbf{Các thanh ghi thực tế trong code} & \textbf{Lý do kỹ thuật}}
+\textbf{Dữ liệu \& Địa chỉ}\newline \sigc{always_ff @(posedge clk)}\newline (KHÔNG reset) & \sig{seg_base}, \sig{cur_addr} (AGEN); \sig{awaddr} (WR); \sig{mem[0:3]}, \sig{head} (WFIFO) & Luôn được nạp giá trị mới trước khi dùng (\sig{i_load}, \sig{WR_NEXT}, \sig{i_push}). Bỏ chân reset giúp giảm fanout cây reset và tiết kiệm LUT/routing. \\\hline
+\textbf{Điều khiển \& Trạng thái}\newline \sigc{always_ff @(posedge clk}\newline \sigc{  or negedge rst_n)}\newline (Async reset + \sig{i_soft_clr}) & Trạng thái One-Hot (\sig{state}), \sig{err}, \sig{abort_seen}, \sig{aw_pend}, \sig{inflight}, \sig{seg_left}, \sig{segs_left}, \sig{o_has_burst}, \sig{o_burst_beats}, \sig{r}, \sig{w}, \sig{exp}, \sig{got}, \sig{w_left}, \sig{rd_left}, \sig{rd_ptr}, \sig{wr_ptr}, \sig{cnt} & Quyết định giao thức AXI và \sig{o_*_busy/valid}. Bắt buộc xác định ngay khi reset và xóa sạch tức thì trong 1 chu kỳ khi có \sig{i_soft_clr}. \\\hline
+\end{spectable}
 
 \subsection{Không có đường tổ hợp từ AXI-in ra AXI-out}
-Để dễ đóng timing 100 MHz khi nối vào hệ thống bus AXI của SoC Chipyard (tránh vòng lặp tổ hợp hoặc đường
-trễ nối tiếp qua interconnect), mọi tín hiệu AXI đi ra (\sig{arvalid}, \sig{araddr}, \sig{arlen}, \sig{awvalid},
-\sig{awaddr}, \sig{awlen}, \sig{wvalid}, \sig{wdata}, \sig{wlast}) đều lấy trực tiếp từ flip-flop hoặc biểu
-thức đơn giản của các flip-flop nội bộ (không phụ thuộc tổ hợp vào bất kỳ \sig{m_axi_*ready} hay \sig{m_axi_rvalid} nào).
-Ngoại lệ duy nhất được phép là \sig{m_axi_rready = (state == RD_DATA) \&\& i_spm_wr_ready} (chỉ phụ thuộc
-tín hiệu nội bộ Scratchpad vốn luôn bằng 1).
+Để đạt 100 MHz khi nối vào crossbar Chipyard và tránh vòng lặp tổ hợp, mọi ngõ ra điều khiển và payload
+AXI (\sig{arvalid}, \sig{araddr}, \sig{arlen}, \sig{awvalid}, \sig{awaddr}, \sig{awlen}, \sig{wvalid},
+\sig{wdata}, \sig{wlast}) đều xuất từ flip-flop nội bộ, không phụ thuộc tổ hợp vào bất kỳ \sig{m_axi_*ready}
+hay \sig{m_axi_rvalid} nào. Ngoại lệ duy nhất là \sig{m_axi_rready = (state == RD_DATA) && i_spm_wr_ready}
+(phụ thuộc tín hiệu Scratchpad nội bộ).
 
-\subsection{Phân biệt Abort (\sig{i_*_abort}) và Soft Reset (\sig{i_soft_clr})}
-Khi CPU ghi thanh ghi yêu cầu \sig{SOFT_RESET} giữa lúc hệ thống đang chạy, \sig{gemm_main_fsm}
-\textbf{không} phát ngay \sig{i_soft_clr} vì làm vậy sẽ cắt ngang giao dịch AXI đang dở và làm treo bus SoC!
-Thay vào đó, quá trình diễn ra theo 2 bước:
+\subsection{Phối hợp hai tầng dừng khẩn cấp: Abort trước, Soft Clear sau}
+Để tránh cắt ngang burst AXI đang chạy dở (gây treo toàn bus SoC), khi CPU ghi \sig{SOFT_RESET}:
 \begin{enumerate}
-\item Main FSM kéo \sig{o_rd_abort = 1} / \sig{o_wr_abort = 1} để ra lệnh cho DMA dừng phát burst mới nhưng
-vẫn hoàn tất gọn gàng các burst đã cam kết trên AXI.
-\item Đợi tới khi cả hai kênh báo rảnh (\sig{o_rd_busy == 0 \&\& o_wr_busy == 0}), Main FSM mới phát
-xung 1 chu kỳ \sig{o_soft_clr = 1} đưa toàn bộ các thanh ghi điều khiển của DMA (và các khối khác) về trạng
-thái ban đầu sạch sẽ mà không phát sinh xung \sig{done} hay \sig{error}.
+\item \textbf{Bước 1 (Abort an toàn):} Main FSM giữ \sig{o_rd_abort = 1} / \sig{o_wr_abort = 1}; hai kênh DMA
+dừng phát burst mới nhưng hoàn tất gọn gàng burst đã cam kết rồi hạ \sig{o_*_busy = 0}.
+\item \textbf{Bước 2 (Xóa đồng bộ):} Khi cả hai kênh đã rảnh (\sig{o_rd_busy == 0 && o_wr_busy == 0}),
+Main FSM mới phát xung 1 chu kỳ \sig{i_soft_clr = 1}, đưa toàn bộ trạng thái DMA về \sig{IDLE} sạch sẽ
+(\sig{AS-08}) mà không tạo xung \sig{done} hay \sig{error}.
 \end{enumerate}
 
 \end{document}
