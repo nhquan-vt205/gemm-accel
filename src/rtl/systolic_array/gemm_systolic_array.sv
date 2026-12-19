@@ -32,9 +32,13 @@ module gemm_systolic_array #(
   output logic [P-1:0]      o_row_mask
 );
 
-// submodules are written for P = 8 only
+// elaboration checks: submodules are written for P = 8 only,
+// L_VPU must match the VPU latency in gemm_pkg
 if (P != 8) begin : g_p_check
   $error("gemm_systolic_array: only P = 8 is supported");
+end
+if (L_VPU != gemm_pkg::VPU_LATENCY) begin : g_lvpu_check
+  $error("gemm_systolic_array: L_VPU must equal gemm_pkg::VPU_LATENCY");
 end
 
 // control
