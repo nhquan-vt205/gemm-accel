@@ -1,0 +1,28 @@
+[*]
+[*] GTKWave preset for Figure 2.2 of report/rf_fsm (TC_FSM_010, three phases overlap)
+[*] Usage: gtkwave <path/to/waves.fst> src/tb/unit/main_fsm/TC_FSM_010.gtkw
+[*]
+[timestart] 11080000
+[size] 1320 580
+*-13.873116 -1 11115000 11125000 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[markername] ALD+ST
+[markername] BPE
+[signals_width] 160
+@28
+TOP.tb_gemm_main_fsm.clk
+TOP.tb_gemm_main_fsm.rd_start
+@22
+TOP.tb_gemm_main_fsm.rd_dst[1:0]
+TOP.tb_gemm_main_fsm.rd_base[31:0]
+@28
+TOP.tb_gemm_main_fsm.rd_bank
+TOP.tb_gemm_main_fsm.wr_start
+@22
+TOP.tb_gemm_main_fsm.wr_base[31:0]
+@28
+TOP.tb_gemm_main_fsm.wr_bank
+TOP.tb_gemm_main_fsm.pe_start
+TOP.tb_gemm_main_fsm.comp_bank_c
+TOP.tb_gemm_main_fsm.perf_load
+TOP.tb_gemm_main_fsm.perf_comp
+TOP.tb_gemm_main_fsm.perf_store

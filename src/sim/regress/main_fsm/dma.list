@@ -1,0 +1,15 @@
+# Main FSM tests with gemm_dma_engine RTL and the AXI slave in dma_link.svh
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_001 DEFINES=+define+FSM_DMA
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_002 DEFINES=+define+FSM_DMA
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_003 DEFINES=+define+FSM_DMA
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_004 DEFINES=+define+FSM_DMA
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_005 DEFINES=+define+FSM_DMA
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_006 DEFINES=+define+FSM_DMA
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_007 DEFINES=+define+FSM_DMA
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_008 DEFINES=+define+FSM_DMA
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_010 DEFINES=+define+FSM_DMA PLUSARGS=+REQUIRE_OVERLAP
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_013 DEFINES=+define+FSM_DMA
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_014 DEFINES=+define+FSM_DMA
+tb_gemm_main_fsm unit/main_fsm/random_s101 DEFINES=+define+FSM_DMA
+tb_gemm_main_fsm unit/main_fsm/random_s202 DEFINES=+define+FSM_DMA
+tb_gemm_main_fsm unit/main_fsm/random_s303 DEFINES=+define+FSM_DMA

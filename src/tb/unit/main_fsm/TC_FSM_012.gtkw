@@ -1,0 +1,25 @@
+[*]
+[*] GTKWave preset for Figure 2.5 of report/rf_fsm (TC_FSM_012, soft reset while both DMA channels are busy)
+[*] Usage: gtkwave <path/to/waves.fst> src/tb/unit/main_fsm/TC_FSM_012.gtkw
+[*]
+[timestart] 5790000
+[size] 1320 580
+*-14.555299 -1 5835000 5845000 5875000 5895000 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[markername] AREQ
+[markername] BABORT
+[markername] CWR_err
+[markername] DCLR
+[signals_width] 130
+@28
+TOP.tb_gemm_main_fsm.clk
+TOP.tb_gemm_main_fsm.soft_req
+TOP.tb_gemm_main_fsm.soft_busy
+TOP.tb_gemm_main_fsm.rd_busy
+TOP.tb_gemm_main_fsm.wr_busy
+TOP.tb_gemm_main_fsm.rd_abort
+TOP.tb_gemm_main_fsm.wr_abort
+TOP.tb_gemm_main_fsm.rd_done
+TOP.tb_gemm_main_fsm.wr_error
+TOP.tb_gemm_main_fsm.soft_clr
+TOP.tb_gemm_main_fsm.done_pulse
+TOP.tb_gemm_main_fsm.err_pulse
