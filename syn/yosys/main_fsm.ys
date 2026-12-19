@@ -1,0 +1,6 @@
+# Tổng hợp riêng Main FSM trên Xilinx 7-series, không thêm I/O và clock buffer.
+read_verilog -sv src/rtl/pkg/gemm_pkg.sv src/rtl/main_fsm/*.sv
+hierarchy -check -top gemm_main_fsm
+synth_xilinx -family xc7 -top gemm_main_fsm -noiopad -noclkbuf
+check -assert
+stat -tech xilinx
