@@ -109,6 +109,143 @@ class Sram:
         return subs
 
 
+# =============================================================================
+# Cycle model of the gemm_local_sram ports (P = 8, NB = 2), spec sec 5 - 8.
+# Used by model/gen/gen_local_sram_tc.py to build the expected output stream.
+#
+# A port command for one cycle is a dict with the keys of CMD_KEYS (all ints;
+# c_data is the 256-bit bus). step(cmd) returns the outputs visible in that cycle
+# (registered by earlier cycles), then applies the clock edge that ends it.
+# Unknown bytes (never written, RAM output never loaded) are None.
+# =============================================================================
+CMD_KEYS = ('rst', 'clr',
+            'dw_v', 'dw_buf', 'dw_bank', 'dw_addr', 'dw_data',
+            'dr_v', 'dr_bank', 'dr_addr',
+            'cb_a', 'cb_b', 'cb_bias', 'cb_c', 'act',
+            'a_en', 'a_row', 'a_k',
+            'b_en', 'b_k', 'b_col',
+            'bias_en', 'bias_col',
+            'c_en', 'c_fmt', 'c_row', 'c_col', 'c_mask', 'c_data',
+            'xc')
+
+PHYS = dict(A=(8, 32), B=(2, 128), BIAS=(8, 4), C=(8, 128))   # (sub-banks, depth) per bank
+DW_BUF = ('A', 'B', 'BIAS')
+
+
+def idle_cmd(**kw):
+    c = dict.fromkeys(CMD_KEYS, 0)
+    c.update(kw)
+    return c
+
+
+def word_bytes(w):
+    return [(w >> (8 * e)) & 0xFF for e in range(4)]
+
+
+def bytes_word(bs):
+    """Word value, or None if a byte is unknown."""
+    if any(b is None for b in bs):
+        return None
+    return sum(b << (8 * e) for e, b in enumerate(bs))
+
+
+def c_touch(c):
+    """C sub-banks written by the row write of cmd c: {s: (local addr, bytes or None per byte)}."""
+    out = {}
+    if not c['c_en']:
+        return out
+    for s in range(8):
+        if c['c_fmt'] == 0:
+            be = [(c['c_mask'] >> s) & 1] * 4
+            addr = (c['c_row'] << 2) | (c['c_col'] >> 3)
+            word = (c['c_data'] >> (32 * s)) & 0xFFFFFFFF
+        else:
+            w = s & 1
+            hit = (s >> 1) == (c['c_col'] >> 3)
+            be = [((c['c_mask'] >> (4 * w + e)) & 1) if hit else 0 for e in range(4)]
+            addr = c['c_row']
+            word = (c['c_data'] >> (32 * w)) & 0xFFFFFFFF
+        if any(be):
+            wb = word_bytes(word)
+            out[s] = (addr, [wb[e] if be[e] else None for e in range(4)])
+    return out
+
+
+def as02_conflict(c):
+    """(sub-bank conflict, bank-level conflict) of spec AS-02, before the i_comp_active gate."""
+    dw = c['dw_v'] and c['dw_buf'] in (0, 1, 2)
+    buf = DW_BUF[c['dw_buf']] if dw else None
+    sub = ((buf == 'A' and c['a_en'] and c['dw_bank'] == c['cb_a']) or
+           (buf == 'B' and c['b_en'] and c['dw_bank'] == c['cb_b']) or
+           (buf == 'BIAS' and c['bias_en'] and c['dw_bank'] == c['cb_bias']) or
+           (c['dr_v'] and c['dr_bank'] == c['cb_c'] and (c['dr_addr'] & 7) in c_touch(c)))
+    bank = ((buf == 'A' and c['dw_bank'] == c['cb_a']) or
+            (buf == 'B' and c['dw_bank'] == c['cb_b']) or
+            (buf == 'BIAS' and c['bias_en'] and c['dw_bank'] == c['cb_bias']) or
+            (c['dr_v'] and c['dr_bank'] == c['cb_c']))
+    return bool(sub), bool(bank)
+
+
+class SramCycle:
+    def __init__(self):
+        self.mem = {(x, b, s): [[None] * 4 for _ in range(d)]
+                    for x, (n, d) in PHYS.items() for b in range(2) for s in range(n)}
+        self.rq = {key: [None] * 4 for key in self.mem}     # RAM output registers
+        self.rvalid = 0
+        # outputs of the next cycle: lane lists (None = no read last cycle)
+        self.nxt = dict(a=None, b=None, bias=None, dr=None)
+
+    def step(self, c):
+        out = dict(self.nxt)
+        out['rvalid'] = 0 if c['rst'] else self.rvalid        # asynchronous reset
+        if not out['rvalid']:
+            out['dr'] = None
+        # ---- per sub-bank requests: key -> (we, local addr, bytes or None per byte)
+        dma, cmp = {}, {}
+        if c['dw_v'] and c['dw_buf'] in (0, 1, 2):
+            buf, a = DW_BUF[c['dw_buf']], c['dw_addr']
+            s, l = MAPS[buf](a, 8)
+            dma[(buf, c['dw_bank'], s)] = (1, l, word_bytes(c['dw_data']))
+        if c['dr_v']:
+            a = c['dr_addr']
+            dma[('C', c['dr_bank'], a & 7)] = (0, a >> 3, None)
+        if c['a_en']:
+            for r in range(8):
+                cmp[('A', c['cb_a'], r)] = (0, ((c['a_row'] >> 3) << 3) | (c['a_k'] >> 2), None)
+        if c['b_en']:
+            for s in range(2):
+                cmp[('B', c['cb_b'], s)] = (0, (c['b_k'] << 2) | (c['b_col'] >> 3), None)
+        if c['bias_en']:
+            for s in range(8):
+                cmp[('BIAS', c['cb_bias'], s)] = (0, c['bias_col'] >> 3, None)
+        for s, (l, wb) in c_touch(c).items():
+            cmp[('C', c['cb_c'], s)] = (1, l, wb)
+        lost = set(dma) & set(cmp)                         # D-12: DMA wins
+        ops = dict(cmp)
+        ops.update(dma)
+        # ---- clock edge: RAM writes / reads
+        for key, (we, l, wb) in ops.items():
+            if we:
+                for e in range(4):
+                    if wb[e] is not None:
+                        self.mem[key][l][e] = wb[e]
+            else:
+                self.rq[key] = list(self.mem[key][l])
+        # ---- output lanes of the next cycle (a lost compute read is unknown)
+        def rd(key, e=None):
+            if key in lost:
+                return None
+            return self.rq[key][e] if e is not None else bytes_word(self.rq[key])
+        k = c['a_k']
+        self.nxt = dict(
+            a=[rd(('A', c['cb_a'], r), k & 3) for r in range(8)] if c['a_en'] else None,
+            b=[rd(('B', c['cb_b'], j // 4), j % 4) for j in range(8)] if c['b_en'] else None,
+            bias=[rd(('BIAS', c['cb_bias'], j)) for j in range(8)] if c['bias_en'] else None,
+            dr=list(self.rq[('C', c['dr_bank'], c['dr_addr'] & 7)]) if c['dr_v'] else None)
+        self.rvalid = 0 if (c['rst'] or c['clr']) else c['dr_v']
+        return out
+
+
 if __name__ == '__main__':
     rng = random.Random(5)
     n = 0

@@ -1,0 +1,13 @@
+{
+  "tc": "random_s103",
+  "kind": "random",
+  "data_seed": 103,
+  "clr_prob": 0.02,
+  "format_version": 1,
+  "generator": "model/gen/gen_local_sram_tc.py",
+  "model": "model/gemm_sram_model.py",
+  "cycles": 3407,
+  "xc_cycles": 0,
+  "clr_cycles": 43,
+  "rst_cycles": 0
+}
