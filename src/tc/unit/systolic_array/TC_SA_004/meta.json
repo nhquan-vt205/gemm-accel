@@ -1,0 +1,73 @@
+{
+  "tc": "TC_SA_004",
+  "data_seed": 1004,
+  "kind": "directed",
+  "format_version": 1,
+  "P": 8,
+  "L_VPU": 4,
+  "generator": "model/gen/gen_systolic_array_tc.py",
+  "model": "model/gemm_systolic_array_model.py",
+  "golden": "model/gemm_golden.py",
+  "jobs": [
+    {
+      "M": 16,
+      "N": 16,
+      "K": 4,
+      "fill": "rand",
+      "gap": 0,
+      "clr": -1,
+      "seed": 100400,
+      "done": 50
+    },
+    {
+      "M": 16,
+      "N": 16,
+      "K": 8,
+      "fill": "rand",
+      "gap": 0,
+      "clr": -1,
+      "seed": 100401,
+      "done": 54
+    },
+    {
+      "M": 16,
+      "N": 16,
+      "K": 12,
+      "fill": "rand",
+      "gap": 0,
+      "clr": -1,
+      "seed": 100402,
+      "done": 70
+    },
+    {
+      "M": 16,
+      "N": 16,
+      "K": 28,
+      "fill": "rand",
+      "gap": 0,
+      "clr": -1,
+      "seed": 100403,
+      "done": 134
+    },
+    {
+      "M": 16,
+      "N": 16,
+      "K": 32,
+      "fill": "rand",
+      "gap": 0,
+      "clr": -1,
+      "seed": 100404,
+      "done": 150
+    },
+    {
+      "M": 8,
+      "N": 8,
+      "K": 16,
+      "fill": "rand",
+      "gap": 0,
+      "clr": -1,
+      "seed": 100405,
+      "done": 38
+    }
+  ]
+}

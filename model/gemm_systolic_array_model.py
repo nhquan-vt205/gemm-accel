@@ -11,7 +11,9 @@ Chạy:  python3 gemm_systolic_array_model.py
 import random, math
 import numpy as np
 
-def run(A, B, M, N, K, P, L_VPU=0, seed=0):
+def run(A, B, M, N, K, P, L_VPU=0, seed=0, trace=None):
+    """trace: list tùy chọn; nếu có, mỗi đoạn hàng ở cổng o_row_* được thêm vào dưới dạng
+    (chu kỳ, i, j0, [P giá trị res], [P bit mask], final), chu kỳ tính từ pe_start = 0."""
     rnd = random.Random(seed)
     I = max(K, P)
     TM, TN = -(-M // P), -(-N // P)
@@ -120,6 +122,8 @@ def run(A, B, M, N, K, P, L_VPU=0, seed=0):
         # VPU pipe, out_reg
         if L_VPU: vpu_pipe = [vin] + vpu_pipe[:-1]
         out_reg = new_out
+        if trace is not None and new_out:
+            trace.append((t + 1,) + tuple(new_out))   # thanh ghi đầu ra: hợp lệ ở chu kỳ t + 1
         # bộ tuần tự
         if pe_start:
             seq.update(busy=True, ti=0, tj=0, cnt=0, tile=0)
