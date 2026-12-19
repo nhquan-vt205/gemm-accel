@@ -1,0 +1,4 @@
+# Python-generated corner-biased random DMA tests (shared default_tc/tc.sv)
+tb_gemm_dma_engine unit/dma_engine/random_s101
+tb_gemm_dma_engine unit/dma_engine/random_s102
+tb_gemm_dma_engine unit/dma_engine/random_s103

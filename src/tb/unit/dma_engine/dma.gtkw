@@ -1,0 +1,104 @@
+[*]
+[*] GTKWave preset for gemm_dma_engine unit testbench (matches Spec Fig 6-1 & Fig 7-1)
+[*] Usage: gtkwave <path/to/waves.fst> src/tb/unit/dma_engine/dma.gtkw
+[*]
+[timestart] 0
+[size] 1600 950
+[pos] -1 -1
+*-15.000000 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[treeopen] TOP.
+[treeopen] TOP.tb_gemm_dma_engine.
+[treeopen] TOP.tb_gemm_dma_engine.dut.
+[sst_width] 260
+[signals_width] 300
+[sst_expanded] 1
+@200
+-Clock & Reset
+@28
+TOP.tb_gemm_dma_engine.dut.clk
+TOP.tb_gemm_dma_engine.dut.rst_n
+TOP.tb_gemm_dma_engine.dut.i_soft_clr
+@200
+-READ Channel Control & FSM (Fig 6-1)
+@28
+TOP.tb_gemm_dma_engine.dut.i_rd_start
+TOP.tb_gemm_dma_engine.dut.i_rd_abort
+TOP.tb_gemm_dma_engine.dut.o_rd_busy
+TOP.tb_gemm_dma_engine.dut.o_rd_done
+TOP.tb_gemm_dma_engine.dut.o_rd_error
+@22
+TOP.tb_gemm_dma_engine.dut.u_rd.state[3:0]
+@200
+-AXI4 Read (AR & R)
+@28
+TOP.tb_gemm_dma_engine.dut.m_axi_arvalid
+TOP.tb_gemm_dma_engine.dut.m_axi_arready
+@22
+TOP.tb_gemm_dma_engine.dut.m_axi_araddr[31:0]
+@24
+TOP.tb_gemm_dma_engine.dut.m_axi_arlen[7:0]
+@28
+TOP.tb_gemm_dma_engine.dut.m_axi_rvalid
+TOP.tb_gemm_dma_engine.dut.m_axi_rready
+TOP.tb_gemm_dma_engine.dut.m_axi_rlast
+@22
+TOP.tb_gemm_dma_engine.dut.m_axi_rresp[1:0]
+TOP.tb_gemm_dma_engine.dut.m_axi_rdata[31:0]
+@200
+-SPM Write & Descriptor Output
+@28
+TOP.tb_gemm_dma_engine.dut.o_spm_wr_valid
+TOP.tb_gemm_dma_engine.dut.i_spm_wr_ready
+@22
+TOP.tb_gemm_dma_engine.dut.o_spm_wr_buf[1:0]
+TOP.tb_gemm_dma_engine.dut.o_spm_wr_addr[9:0]
+TOP.tb_gemm_dma_engine.dut.o_spm_wr_data[31:0]
+@28
+TOP.tb_gemm_dma_engine.dut.o_desc_valid
+@24
+TOP.tb_gemm_dma_engine.dut.o_desc_idx[3:0]
+@200
+-WRITE Channel Control & FSM (Fig 7-1)
+@28
+TOP.tb_gemm_dma_engine.dut.i_wr_start
+TOP.tb_gemm_dma_engine.dut.i_wr_abort
+TOP.tb_gemm_dma_engine.dut.o_wr_busy
+TOP.tb_gemm_dma_engine.dut.o_wr_done
+TOP.tb_gemm_dma_engine.dut.o_wr_error
+@22
+TOP.tb_gemm_dma_engine.dut.u_wr.state[4:0]
+@200
+-SPM Read & WFIFO Credit (D-08)
+@28
+TOP.tb_gemm_dma_engine.dut.o_spm_rd_valid
+TOP.tb_gemm_dma_engine.dut.i_spm_rd_ready
+@22
+TOP.tb_gemm_dma_engine.dut.o_spm_rd_addr[9:0]
+@28
+TOP.tb_gemm_dma_engine.dut.i_spm_rd_rvalid
+@24
+TOP.tb_gemm_dma_engine.dut.u_wfifo.cnt[2:0]
+@28
+TOP.tb_gemm_dma_engine.dut.u_wr.inflight
+@200
+-AXI4 Write (AW, W & B)
+@28
+TOP.tb_gemm_dma_engine.dut.m_axi_awvalid
+TOP.tb_gemm_dma_engine.dut.m_axi_awready
+@22
+TOP.tb_gemm_dma_engine.dut.m_axi_awaddr[31:0]
+@24
+TOP.tb_gemm_dma_engine.dut.m_axi_awlen[7:0]
+@28
+TOP.tb_gemm_dma_engine.dut.m_axi_wvalid
+TOP.tb_gemm_dma_engine.dut.m_axi_wready
+TOP.tb_gemm_dma_engine.dut.m_axi_wlast
+@22
+TOP.tb_gemm_dma_engine.dut.m_axi_wdata[31:0]
+@28
+TOP.tb_gemm_dma_engine.dut.m_axi_bvalid
+TOP.tb_gemm_dma_engine.dut.m_axi_bready
+@22
+TOP.tb_gemm_dma_engine.dut.m_axi_bresp[1:0]
+[pattern_trace] 1
+[pattern_trace] 0

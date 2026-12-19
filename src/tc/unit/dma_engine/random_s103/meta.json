@@ -1,0 +1,8 @@
+{
+  "data_seed": 103,
+  "vectors": 30,
+  "max_burst_beats": 16,
+  "format_version": 2,
+  "module": "gemm_dma_engine",
+  "generator": "model/gen/gen_dma_engine_tc.py"
+}

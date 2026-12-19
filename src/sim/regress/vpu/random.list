@@ -1,0 +1,4 @@
+# Python-generated corner-biased random VPU tests (shared default_tc/tc.sv)
+tb_gemm_vpu unit/vpu/random_s101
+tb_gemm_vpu unit/vpu/random_s102
+tb_gemm_vpu unit/vpu/random_s103

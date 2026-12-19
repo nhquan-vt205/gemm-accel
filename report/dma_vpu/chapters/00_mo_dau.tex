@@ -1,0 +1,18 @@
+\section*{Lời mở đầu}
+\addcontentsline{toc}{section}{Lời mở đầu}
+
+Trong các hệ thống nhúng và kiến trúc \textit{System-on-Chip} (SoC) hiện đại hướng tới suy luận mạng nơ-ron tích chập và mô hình ngôn ngữ cỡ nhỏ trên biên, phép nhân ma trận tổng quát \textit{General Matrix Multiplication} (GEMM) trên kiểu dữ liệu số nguyên có dấu 8 bit (\texttt{INT8}) chiếm phần lớn chi phí tính toán và băng thông bộ nhớ. Để tăng tốc tác vụ này mà vẫn giữ được diện tích phần cứng hợp lý trên nền tảng Chipyard, bộ tăng tốc \texttt{gemm\_accel} được tổ chức như một thiết bị ngoại vi chuyên dụng kết nối với bộ xử lý trung tâm thông qua giao thức chuẩn AMBA AXI4.
+
+Về mặt kiến trúc tổng thể, hệ thống được phân tách thành sáu khối chức năng phối hợp chặt chẽ:
+\begin{itemize}
+  \item \textbf{Khối điều khiển và thanh ghi:} Tiếp nhận cấu hình và quản lý trạng thái vận hành từ CPU qua giao diện \textit{AXI4-Lite Slave} ánh xạ tại địa chỉ \texttt{0x6000\_0000}.
+  \item \textbf{Main FSM:} Giải mã bảng \textit{Job Descriptor}, phân chia khối ma trận lớn thành các lát kích thước tối đa $32 \times 32$ và điều phối chu trình nạp -- tính -- xuất.
+  \item \textbf{Khối DMA:} Đóng vai trò cầu nối truyền dữ liệu tốc độ cao qua giao diện \textit{AXI4-Full Master} tới bộ nhớ hệ thống (\texttt{0x8000\_0000}), đảm nhiệm cả chiều đọc (\textit{Read}) nạp dữ liệu vào bộ nhớ đệm cục bộ và chiều ghi (\textit{Write}) trả kết quả ra DRAM.
+  \item \textbf{Ping-Pong Scratchpad Memory (SPM):} Bao gồm vùng đệm hai bank cho ma trận trọng số \texttt{A}, ma trận đầu vào \texttt{B} và kết quả \texttt{C}, cùng ngân hàng lưu trữ hệ số điều chỉnh \textit{Bias}.
+  \item \textbf{Systolic Array:} Thực hiện phép nhân -- cộng dồn (\textit{Multiply-Accumulate} -- MAC) song song cho các phần tử \texttt{INT8} và tích lũy trên thanh ghi \texttt{INT32} nhằm tránh tràn số.
+  \item \textbf{Khối hậu xử lý VPU:} Tiếp nhận từng hàng giá trị tích lũy \texttt{INT32} từ mảng tính toán, thực hiện cộng \textit{Bias}, áp dụng hàm kích hoạt phi tuyến \textit{ReLU} và \textit{requantization} về chuẩn \texttt{INT8} có \textit{saturation} trước khi ghi vào bộ nhớ đệm kết quả.
+\end{itemize}
+
+Toàn bộ bộ tăng tốc vận hành tại miền clock $100\text{ MHz}$ với cơ chế gối đầu (\textit{Pipeline}) ba tầng dựa trên kiến trúc đệm đôi \textit{Ping-Pong}: trong khi \textit{Systolic Array} và khối hậu xử lý thực thi phép tính trên bank hiện tại, khối DMA đồng thời nạp trước dữ liệu cho lát tiếp theo và đẩy kết quả của lát trước ra bộ nhớ ngoài. Cách tổ chức này che giấu độ trễ truy xuất DRAM, khai thác tối đa băng thông của tuyến \textit{AXI4-Full} và duy trì hiệu suất tính toán ổn định.
+
+Báo cáo kỹ thuật này trình bày chi tiết thiết kế kiến trúc vi mô, các kỹ thuật tối ưu phần cứng ở mức RTL bằng ngôn ngữ SystemVerilog và phương pháp kiểm thử chức năng cho hai khối thành phần giữ vai trò vận chuyển và hoàn thiện dữ liệu đầu cuối của hệ thống: khối DMA (\texttt{gemm\_dma\_engine}) tại Chương~\ref{chap:dma} và khối hậu xử lý VPU (\texttt{gemm\_vpu}) tại Chương~\ref{chap:vpu}. Toàn bộ quá trình mô phỏng, kiểm tra SVA (\textit{SystemVerilog Assertions}) và phân tích \textit{waveform} đều được thực hiện trên môi trường mã nguồn mở \textit{Verilator}~5.020 kết hợp công cụ \textit{GTKWave}~3.3.104, bảo đảm độ chính xác tới từng chu kỳ clock trước khi tích hợp ở mức toàn hệ thống.

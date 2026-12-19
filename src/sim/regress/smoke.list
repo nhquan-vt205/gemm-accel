@@ -1,3 +1,15 @@
 # Directed reset template
 tb_gemm_reset_sync unit/reset_sync/TC_RST_001
 tb_gemm_reset_sync unit/reset_sync/TC_RST_002
+
+# DMA engine smoke subset
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_001
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_002
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_003
+tb_gemm_dma_engine unit/dma_engine/TC_DMA_004
+
+# VPU smoke subset
+tb_gemm_vpu unit/vpu/TC_VPU_001
+tb_gemm_vpu unit/vpu/TC_VPU_002
+tb_gemm_vpu unit/vpu/TC_VPU_004
+tb_gemm_vpu unit/vpu/TC_VPU_005
