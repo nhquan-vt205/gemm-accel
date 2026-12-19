@@ -1,3 +1,15 @@
 # Directed reset template
 tb_gemm_reset_sync unit/reset_sync/TC_RST_001
 tb_gemm_reset_sync unit/reset_sync/TC_RST_002
+# Systolic array directed tests (same as systolic_array/pat.list)
+tb_gemm_systolic_array unit/systolic_array/TC_SA_001
+tb_gemm_systolic_array unit/systolic_array/TC_SA_002
+tb_gemm_systolic_array unit/systolic_array/TC_SA_003
+tb_gemm_systolic_array unit/systolic_array/TC_SA_004
+tb_gemm_systolic_array unit/systolic_array/TC_SA_005
+tb_gemm_systolic_array unit/systolic_array/TC_SA_006
+tb_gemm_systolic_array unit/systolic_array/TC_SA_007 PLUSARGS=+verilator+error+limit+100
+tb_gemm_systolic_array unit/systolic_array/TC_SA_008
+tb_gemm_systolic_array unit/systolic_array/TC_SA_009
+tb_gemm_systolic_array unit/systolic_array/TC_SA_010
+tb_gemm_systolic_array unit/systolic_array/TC_SA_011

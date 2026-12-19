@@ -1,3 +1,5 @@
 # Directed reset template
 tb_gemm_reset_sync unit/reset_sync/TC_RST_001
 tb_gemm_reset_sync unit/reset_sync/TC_RST_002
+# Systolic array basic task (spec fig 6-1/6-2)
+tb_gemm_systolic_array unit/systolic_array/TC_SA_001
