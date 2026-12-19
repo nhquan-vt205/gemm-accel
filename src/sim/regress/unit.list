@@ -13,3 +13,13 @@ tb_gemm_systolic_array unit/systolic_array/TC_SA_008
 tb_gemm_systolic_array unit/systolic_array/TC_SA_009
 tb_gemm_systolic_array unit/systolic_array/TC_SA_010
 tb_gemm_systolic_array unit/systolic_array/TC_SA_011
+# Local SRAM directed tests (same as local_sram/pat.list)
+tb_gemm_local_sram unit/local_sram/TC_SPM_001
+tb_gemm_local_sram unit/local_sram/TC_SPM_002
+tb_gemm_local_sram unit/local_sram/TC_SPM_003
+tb_gemm_local_sram unit/local_sram/TC_SPM_004
+tb_gemm_local_sram unit/local_sram/TC_SPM_005
+tb_gemm_local_sram unit/local_sram/TC_SPM_006
+tb_gemm_local_sram unit/local_sram/TC_SPM_007
+tb_gemm_local_sram unit/local_sram/TC_SPM_008 PLUSARGS=+verilator+error+limit+100
+tb_gemm_local_sram unit/local_sram/TC_SPM_009

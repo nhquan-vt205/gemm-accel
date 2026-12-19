@@ -1,0 +1,4 @@
+# Random legal traffic from model/gen/gen_local_sram_tc.py --seed 101 --count 3
+tb_gemm_local_sram unit/local_sram/random_s101
+tb_gemm_local_sram unit/local_sram/random_s102
+tb_gemm_local_sram unit/local_sram/random_s103
