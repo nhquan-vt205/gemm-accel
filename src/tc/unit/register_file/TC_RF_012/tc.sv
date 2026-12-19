@@ -26,4 +26,27 @@ task automatic run_tc();
   chk_bresp(a);
   rd_is("after_start", R_STATUS, st(0, 1, 0, 4'd0));
   pulse_done();
+
+  // 3. So hai cạnh liền kề quanh START trên hai tác vụ khác nhau.
+  // Tại wr_fire, AR vẫn thấy TOTAL của tác vụ vừa xong.
+  a = "total_at_accept";
+  check_cond(m_total != 0, a, "", "previous job counted cycles");
+  sb_expect_write(R_CTRL, 32'h4, 4'hF);
+  send_aw_w(R_CTRL, 32'h4, 4'hF);
+  rd_is(a, R_PERF_TOT, m_total);
+  recv_b(0, 1);
+  chk_bresp(a);
+  pulse_done();
+
+  // Ở cạnh nhận B đầu tiên, o_start_pulse = 1. AR phải thấy 0 trước lần tăng đầu.
+  a = "total_at_start_pulse";
+  sb_expect_write(R_CTRL, 32'h4, 4'hF);
+  send_aw_w(R_CTRL, 32'h4, 4'hF);
+  tick();
+  check_eq32(1, {31'd0, o_start_pulse}, a, "", "o_start_pulse");
+  axil_push_b(0, 1'b1);
+  rd_is(a, R_PERF_TOT, 32'd0);
+  chk_bresp(a);
+  check_eq_int(b_hs_cyc, ar_hs_cyc, a, "", "AR and B handshake cycle");
+  pulse_done();
 endtask

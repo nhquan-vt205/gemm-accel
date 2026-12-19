@@ -25,6 +25,14 @@ usage_statistics_webtalk.*
 *.synctex.gz
 docs/**/latex/*.log
 docs/**/latex/main.pdf
+docs/modules/register_file/latex/guide.pdf
+report/rf_fsm/report.log
+report/rf_fsm/report.lof
+report/rf_fsm/report.lot
+report/rf_fsm/report.lol
+# Công cụ chụp dạng sóng cục bộ (WSL)
+/report/rf_fsm/scripts/capture_window.ps1
+/report/rf_fsm/scripts/make_waves.sh
 # ---- Python, hệ điều hành, editor ----
 __pycache__/
 *.pyc

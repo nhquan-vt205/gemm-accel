@@ -1,7 +1,7 @@
 // TC_RF_018: ngẫu nhiên có ràng buộc (PRNG theo SEED). Chuỗi thao tác tuần tự: ghi DESC_PTR, ghi CTRL, đọc thanh ghi
 // bất kỳ, sự kiện FSM giả (pha, done, err, soft reset), đổi ERR_DESC_ADDR/DESC_DONE_CNT, khoảng nghỉ.
 // AW/W lệch 0..3, bready/rready trễ 0..6 hoặc lên trước, wstrb ngẫu nhiên, địa chỉ có bit [31:12] và [1:0] ngẫu nhiên.
-// Mô hình mức giao dịch giữ DESC_PTR/bản chụp/cờ trạng thái; PERF so với model suy từ port khi rảnh.
+// Mô hình mức giao dịch giữ DESC_PTR/bản chụp/cờ trạng thái; PERF so với bản chụp model tại cạnh AR.
 // Checker black-box kiểm AS/BB mọi chu kỳ. Phân bố: ghi CTRL phần lớn là START và đọc ưu tiên STATUS, để các tác vụ
 // sống đến lúc có done/err và các cờ STATUS được đọc ra (xem dòng [COV] cuối log).
 task automatic run_tc();
@@ -66,17 +66,13 @@ task automatic run_tc();
       case (offs[sel])
         32'h04:  expv = i_soft_busy ? 32'h0000_0002 : st(s_done, s_busy, s_err, s_code);
         32'h28:  expv = HW_CONFIG;
-        32'h2C:  expv = m_total;
-        32'h30:  expv = m_load;
-        32'h34:  expv = m_comp;
-        32'h38:  expv = m_store;
         32'h40:  expv = m_ptr;
         32'h44:  expv = i_err_desc_addr;
         32'h48:  expv = i_desc_done_cnt;
         default: expv = 32'd0;
       endcase
-      if (offs[sel] >= 32'h2C && offs[sel] <= 32'h38 && s_busy) begin
-        // PERF đang đếm: chỉ đọc (monitor kiểm giao thức), không so giá trị
+      if (is_perf(addr)) begin
+        // Scoreboard PERF@AR kiểm dữ liệu kể cả khi bộ đếm đang tăng.
         axi_read(addr, int'(rnd(4)), int'(rnd(7)), 1'(rnd(2)));
       end else begin
         rd_is_dly(act, addr, expv, int'(rnd(4)), int'(rnd(7)), 1'(rnd(2)));

@@ -1,0 +1,6 @@
+# Chạy từ gốc repo bằng yosys -s syn/yosys/register_file.ys
+# Tổng hợp riêng khối cho họ Xilinx 7-series, không chèn I/O hay bộ đệm clock.
+read_verilog -sv src/rtl/pkg/gemm_pkg.sv src/rtl/register_file/*.sv
+synth_xilinx -family xc7 -top gemm_register_file -noiopad -noclkbuf
+check -assert
+stat -tech xilinx

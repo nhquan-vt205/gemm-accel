@@ -7,7 +7,8 @@ The generator only chooses stimulus; expected values come from the TB scoreboard
 (src/tb/unit/register_file/default_tc/tc.sv).
 
 Run via:
-  make gen-tc GEN=model/gen/gen_register_file_tc.py GEN_ARGS="--seed 101 --count 3 --vectors 200"
+  out=$(mktemp -d)
+  make gen-tc GEN=model/gen/gen_register_file_tc.py GEN_ARGS="--seed 101 --count 3 --vectors 200 --out $out"
 """
 import argparse
 import json
@@ -174,7 +175,7 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__)
     ap.add_argument('--seed', type=int, required=True, help='first data seed')
     ap.add_argument('--count', type=int, default=1, help='consecutive data seeds')
-    ap.add_argument('--vectors', type=int, default=200, help='operations per TC')
+    ap.add_argument('--vectors', type=int, default=200, help='random choices per TC (PERF_PRE adds six commands)')
     ap.add_argument('--out', type=Path, default=ROOT / 'src/tc/unit/register_file')
     args = ap.parse_args()
     if args.seed < 1 or args.count < 1 or not 1 <= args.vectors <= 2000:

@@ -1,5 +1,5 @@
 // TC_RF_001: giá trị sau reset của mọi thanh ghi; reset bất đồng bộ giữa lúc đang bận; reset khi B đang treo
-// và khi AW đã nhận mà chưa có W.
+// hoặc R đang treo, và khi mới nhận một trong hai kênh AW/W.
 task automatic run_tc();
   string a;
 
@@ -80,4 +80,29 @@ task automatic run_tc();
   // Không ghép AW bị reset với W của lệnh tiếp theo.
   check_eq_int(0, u_sva.cov_aw_first, "reset", "coverage", "AW first");
   check_eq_int(1, u_sva.cov_w_first,  "reset", "coverage", "W first");
+
+  // 5. Reset hủy cả W lẻ và R đang treo. AW sau reset phải chờ dữ liệu mới.
+  start_job(32'h0000_1400);
+  send_w(32'hDEAD_BEEF, 4'hF, 0);
+  send_ar(R_PERF_TOT, 0);
+  check_eq32(1, {31'd0, s_axi_rvalid}, "pending", "", "rvalid");
+  check_eq32(0, {31'd0, s_axi_wready}, "pending", "", "wready");
+  assert_reset();
+  check_eq32(0, {31'd0, s_axi_rvalid}, "async_reset", "", "rvalid");
+  check_eq32(0, s_axi_rdata, "async_reset", "", "rdata");
+  check_eq32(1, {31'd0, s_axi_wready}, "async_reset", "", "wready");
+  tick();
+  release_reset();
+  send_aw(R_DESC_PTR, 0);
+  repeat (3) tick();
+  check_eq32(0, {31'd0, s_axi_bvalid}, "aw_only", "", "bvalid");
+  sb_expect_write(R_DESC_PTR, 32'h1234_5678, 4'hF);
+  axil_push_w(32'h1234_5678, 4'hF, 0);
+  axil_push_b(0, 1'b1);
+  axil_wait_all();
+  chk_bresp("new_w");
+  rd_is("new_w", R_DESC_PTR, 32'h1234_5678);
+  rd_is("reset_perf", R_PERF_TOT, 0);
+  check_eq_int(1, u_sva.cov_w_first, "reset", "coverage", "W first");
+  check_eq_int(1, u_sva.cov_aw_first, "reset", "coverage", "AW first");
 endtask

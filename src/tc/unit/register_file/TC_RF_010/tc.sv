@@ -39,7 +39,7 @@ task automatic run_tc();
   rd_is("start_clears", R_PERF_ST,  32'd0);
   pulse_done();
 
-  // PERF khớp model sau một tác vụ có pha lệch ngẫu nhiên
+  // PERF khớp model sau một tác vụ có các pha lệch nhau
   set_perf(1, 0, 1); repeat (7) tick();
   set_perf(0, 0, 0);
   wr32(R_CTRL, 32'h0000_0004);
@@ -51,4 +51,25 @@ task automatic run_tc();
   rd_is("model", R_PERF_LD,  m_load);
   rd_is("model", R_PERF_CMP, m_comp);
   rd_is("model", R_PERF_ST,  m_store);
+
+  // Đọc khi BUSY. Sau B và ba cạnh tạo độ lệch, (TOTAL, LOAD, COMP, STORE) = (4,3,2,0).
+  // Mỗi lần đọc kéo dài 9 cạnh (2 chờ AR, 1 AR, 5 chặn R, 1 R). Giá trị
+  // ngay trước cạnh AR tăng 2 so với đầu lần đọc, sau đó cả bốn tiếp tục đếm.
+  wr32(R_CTRL, 32'h4);
+  set_perf(1, 0, 0); tick();
+  set_perf(1, 1, 0); repeat (2) tick();
+  set_perf(1, 1, 1);
+  rd_is_dly("busy_total", R_PERF_TOT, 32'd6,  2, 5, 0);
+  rd_is_dly("busy_load",  R_PERF_LD,  32'd14, 2, 5, 0);
+  rd_is_dly("busy_comp",  R_PERF_CMP, 32'd22, 2, 5, 0);
+  rd_is_dly("busy_store", R_PERF_ST,  32'd29, 2, 5, 0);
+  set_perf(0, 0, 0);
+
+  // Soft clear trùng cạnh AR. Phản hồi đang chờ giữ giá trị cũ.
+  i_soft_clr = 1'b1;
+  send_ar(R_PERF_TOT, 0);
+  i_soft_clr = 1'b0;
+  recv_r(3, 0);
+  check_eq32(32'd40, last_rdata, "clear_at_ar", "", "rdata");
+  rd_is("after_clear", R_PERF_TOT, 32'd0);
 endtask

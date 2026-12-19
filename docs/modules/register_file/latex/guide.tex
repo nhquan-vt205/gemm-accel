@@ -40,23 +40,44 @@ CPU truy cập \sig{u_regfile} qua cửa sổ AXI4-Lite rộng 4 KiB tại \sig{
 
 \begin{figure}[H]\centering
 \begin{adjustbox}{max width=\linewidth}
-\begin{tikzpicture}[font=\small, >=stealth]
-  \node[draw=cpu, line width=0.9pt, fill=card, rounded corners=3pt, minimum width=2.6cm, minimum height=1.6cm, align=center] (cpu) at (0,0) {\textbf{CPU}\\{\scriptsize RV32 trên Chipyard}};
-  \draw[brand, line width=1.1pt, fill=card, rounded corners=4pt] (3.3,-1.7) rectangle (11.7,1.9);
-  \node[font=\headfont\bfseries\small, color=brand] at (7.5,1.55) {\sigc{gemm_register_file (u_regfile)}};
-  \node[draw=data, fill=datasoft, rounded corners=2pt, minimum width=2.0cm, minimum height=1.9cm, align=center] (sl) at (4.6,-0.2) {\sigc{u_axil}\\{\scriptsize giao thức}};
-  \node[draw=brand, fill=brandsoft, rounded corners=2pt, minimum width=2.2cm, minimum height=1.9cm, align=center] (rg) at (7.8,-0.2) {\sigc{u_regs}\\{\scriptsize giải mã}\\{\scriptsize trạng thái}};
-  \node[draw=data, fill=datasoft, rounded corners=2pt, minimum width=1.7cm, minimum height=1.9cm, align=center] (pf) at (10.5,-0.2) {\sigc{u_perf}\\{\scriptsize 4 bộ đếm}};
-  \node[draw=cpu, line width=0.9pt, fill=card, rounded corners=3pt, minimum width=2.6cm, minimum height=1.6cm, align=center] (fsm) at (16.2,0) {\textbf{Main FSM}\\{\scriptsize \sigc{gemm_main_fsm}}};
-  \draw[<->, line width=1.0pt, data] (cpu.east) -- node[above, font=\scriptsize] {AXI4-Lite} node[below, font=\scriptsize] {5 kênh} (cpu.east -| sl.west);
-  \draw[->, line width=0.9pt] ([yshift=4mm]sl.east) -- node[above, font=\scriptsize] {\sigc{wr_fire}} ([yshift=4mm]rg.west);
-  \draw[<-, line width=0.9pt] ([yshift=-4mm]sl.east) -- node[below, font=\scriptsize] {\sigc{rd_data}} ([yshift=-4mm]rg.west);
-  \draw[<->, line width=0.9pt] (rg.east) -- (pf.west);
-  \draw[->, line width=0.9pt, brand] (11.7,0.5) -- node[above, font=\scriptsize, align=center] {\sigc{o_start_pulse}\\\sigc{o_soft_req}\\\sigc{o_cfg_desc_ptr}} (fsm.west |- 0,0.5);
-  \draw[<-, line width=0.9pt, data] (11.7,-0.5) -- node[below, font=\scriptsize, align=center] {\sigc{i_done/err_pulse}\\\sigc{i_perf_*}, \sigc{i_soft_*}} (fsm.west |- 0,-0.5);
+\begin{tikzpicture}[
+  font=\small, >=Stealth,
+  part/.style={draw=data, fill=datasoft, rounded corners=2pt,
+    minimum width=2cm, minimum height=2cm, align=center},
+  outside/.style={part, draw=cpu, fill=card, line width=.9pt,
+    minimum width=2.6cm, minimum height=1.6cm},
+  wire/.style={->, line width=.9pt},
+  labelrf/.style={font=\scriptsize, align=center, inner sep=2pt}
+]
+  \node[outside] (cpu) at (0,0) {\textbf{CPU}\\{\scriptsize RV32 trên Chipyard}};
+  \node[part] (sl) at (4.85,0) {\sigc{u_axil}\\{\scriptsize giao thức}};
+  \node[part, draw=brand, fill=brandsoft, minimum width=2.2cm] (rg) at (8.6,0)
+    {\sigc{u_regs}\\{\scriptsize giải mã}\\{\scriptsize trạng thái}};
+  \node[part] (pf) at (11.7,0) {\sigc{u_perf}\\{\scriptsize 4 bộ đếm}};
+  \node[outside] (fsm) at (18,0) {\textbf{Main FSM}\\{\scriptsize \sigc{gemm_main_fsm}}};
+  \begin{scope}[on background layer]
+    \node[fit=(sl)(rg)(pf), draw=brand, fill=card, line width=1pt,
+      rounded corners=4pt, inner xsep=3mm, inner ysep=7mm] (rf) {};
+  \end{scope}
+  \node[fill=card, font=\headfont\bfseries\small, text=brand] at (rf.north)
+    {\sigc{gemm_register_file} (\sigc{u_regfile})};
+  \draw[wire,<->,data] (cpu.east) -- node[labelrf,above,pos=.44] {AXI4-Lite}
+    node[labelrf,below,pos=.44] {5 kênh} (sl.west);
+  \draw[wire] ([yshift=4mm]sl.east) -- node[labelrf,above] {\sigc{wr_fire}}
+    ([yshift=4mm]rg.west);
+  \draw[wire] (sl.east) -- node[labelrf,above] {\sigc{rd_addr}} (rg.west);
+  \draw[wire] ([yshift=-4mm]rg.west) -- node[labelrf,below] {\sigc{rd_data}}
+    ([yshift=-4mm]sl.east);
+  \draw[wire,<->] (rg.east) -- (pf.west);
+  \draw[wire,brand] ([yshift=4mm]rf.east) --
+    node[labelrf,above] {\sigc{o_start_pulse}\\\sigc{o_soft_req}\\\sigc{o_cfg_desc_ptr}}
+    ([yshift=4mm]fsm.west);
+  \draw[wire,data] ([yshift=-4mm]fsm.west) --
+    node[labelrf,below] {Trạng thái, lỗi, tiến độ\\Reset mềm\\\sigc{i_perf_*}}
+    ([yshift=-4mm]rf.east);
 \end{tikzpicture}
 \end{adjustbox}
-\caption{Register File nằm giữa CPU (AXI4-Lite) và Main FSM (tín hiệu xung một chu kỳ)}\label{fig:1-1}
+\caption{Giao tiếp của Register File với CPU và Main FSM}\label{fig:1-1}
 \end{figure}
 
 \subsection{Tách giao thức, ngữ nghĩa và bộ đếm thành ba khối}
@@ -259,6 +280,8 @@ Ba tín hiệu \sig{s_axi_awready}, \sig{s_axi_wready} và \sig{s_axi_arready} c
 Khi bật \sig{SIM}, \sig{gemm_axil_slave} kiểm tra AS-01, AS-02 và AS-07. Khối \sig{gemm_rf_regs} kiểm tra AS-03 đến AS-06, AS-08, AS-09 và giả thiết D-23. Khối \sig{gemm_register_file} kiểm tra AS-10.
 
 Testbench dùng hàng đợi riêng cho từng kênh để tạo độ lệch AW/W từ 0 đến 3 chu kỳ và trì hoãn việc nhận phản hồi B hoặc R. Bộ kiểm tra tại các cổng theo dõi AS-01 đến AS-10 và BB-01 đến BB-06. Scoreboard kiểm tra \sig{wr_fire} theo WB-01, WB-02 và trạng thái cuối mỗi ca theo FIN-01.
+
+Khi đọc PERF, scoreboard đối chiếu dữ liệu tại R với giá trị mô hình tại cạnh AR, trước khi bộ đếm tăng hoặc bị xóa đồng bộ. Trong \sig{TC_RF_010}, phép kiểm tra này phát hiện cả bốn trường hợp cài lỗi riêng từng nhánh đọc PERF khi BUSY.
 
 Trong \sig{TC_RF_013}, mỗi cặp độ trễ AW/W tạo đúng một lệnh ghi. Với 16 cặp, AW đến trước 6 lần, W đến trước 6 lần và cả hai đến cùng cạnh 4 lần. Reset xóa trạng thái chờ của giao dịch chưa đủ hai kênh.
 

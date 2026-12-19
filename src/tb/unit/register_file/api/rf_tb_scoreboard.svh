@@ -30,6 +30,10 @@
   always @(posedge clk) begin : sb_monitor
     wr_exp_t e;
     if (rst_n && prev_rst_n) begin
+      if (m_perf_pending && s_axi_rvalid && s_axi_rready) begin
+        check_eq32(m_perf_data, s_axi_rdata, "PERF@AR", $sformatf("araddr=0x%08x", m_perf_addr), "rdata");
+        check_eq32(32'd0, {30'd0, s_axi_rresp}, "PERF@AR", "", "rresp");
+      end
       if (o_start_pulse) n_start++;
       if (o_soft_req)    n_soft++;
       if (s_axi_bvalid && s_axi_bready) n_b_hs++;
@@ -104,6 +108,7 @@
   // ---------------------------------------------------------------------------
   task automatic sb_final();
     repeat (4) tick();
+    check_eq_int(0, int'(m_perf_pending), "final", "PERF@AR", "pending PERF read");
     check_eq_int(0, exp_q.size(), "final", "FIN-01", "writes without wr_fire");
     check_eq_int(n_b_hs + n_b_dropped, n_fire, "final", "FIN-01",
                  "wr_fire count (= B received + B dropped by reset)");

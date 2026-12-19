@@ -106,30 +106,26 @@ task automatic run_tc();
       bs = sim_delay(bs, 6);
       axi_write({hi[19:0], off[11:2], 2'b00}, data, strb, aw, w, bs, 1'(bp));
       chk_bresp(act);
+      check_eq32(m_cfg, o_cfg_desc_ptr, act, "ignored write keeps snapshot", "o_cfg_desc_ptr");
 
     end else if (op == "RD") begin
       logic [31:0] off, hi, expv;
       int          lo, ard, rs, rp;
-      bit          cmp;
       rc = $sscanf(line, "%s %h %h %d %d %d %d", op, off, hi, lo, ard, rs, rp);
       if (rc != 7) $fatal(1, "TEST FAILED: malformed RD at row %0d", row_num);
       ard = sim_delay(ard, 3);
       rs  = sim_delay(rs, 6);
-      cmp = 1'b1;
       case ({off[11:2], 2'b00})
         12'h004: expv = st(s_done, s_busy, s_err, s_code);
         12'h028: expv = HW_CONFIG;
-        12'h02C: begin expv = m_total; cmp = !s_busy; end
-        12'h030: begin expv = m_load;  cmp = !s_busy; end
-        12'h034: begin expv = m_comp;  cmp = !s_busy; end
-        12'h038: begin expv = m_store; cmp = !s_busy; end
         12'h040: expv = m_ptr;
         12'h044: expv = i_err_desc_addr;
         12'h048: expv = i_desc_done_cnt;
         default: expv = 32'd0;     // CTRL, dự trữ, ngoài bản đồ
       endcase
-      if (cmp) rd_is_dly(act, {hi[19:0], off[11:2], 2'(lo)}, expv, ard, rs, 1'(rp));
-      else     axi_read({hi[19:0], off[11:2], 2'(lo)}, ard, rs, 1'(rp));   // PERF đang đếm: chỉ giao thức
+      // Scoreboard PERF@AR so dữ liệu tại R với giá trị đã chụp khi bắt tay AR.
+      if (is_perf(off)) axi_read({hi[19:0], off[11:2], 2'(lo)}, ard, rs, 1'(rp));
+      else rd_is_dly(act, {hi[19:0], off[11:2], 2'(lo)}, expv, ard, rs, 1'(rp));
 
     end else if (op == "PHASE") begin
       int          ncyc;
@@ -151,7 +147,7 @@ task automatic run_tc();
         if (rc != 3) $fatal(1, "TEST FAILED: malformed DONE at row %0d", row_num);
       end else begin
         rc = $sscanf(line, "%s %d %h %h", op, code, ea, dc);
-        if (rc != 4 || code < 1 || code > 15) $fatal(1, "TEST FAILED: malformed ERR at row %0d", row_num);
+        if (rc != 4 || code < 1 || code > 4) $fatal(1, "TEST FAILED: malformed ERR at row %0d", row_num);
       end
       if (!s_busy) $fatal(1, "TEST FAILED: %s while idle at row %0d (generator bug)", op, row_num);
       i_err_desc_addr = ea;
