@@ -1,4 +1,4 @@
-% Bao cao Ky thuat -- Khoi Register File trong Bo tang toc GEMM INT8
+% Bao cao Ky thuat -- Register File va Main FSM trong Bo tang toc GEMM INT8
 % Bien dich bang pdfLaTeX (Overleaf hoac TeX Live / TinyTeX)
 \documentclass[oneside,final]{hcmut-report}
 \usepackage{codespace}
@@ -41,8 +41,8 @@
 % Configurations for Cover Page
 \deptname{Khoa Khoa học và Kỹ thuật Máy tính}
 \coursename{[Tên môn học -- Đồ án Tốt nghiệp]}
-\reporttype{Báo cáo Kỹ thuật Chuyên đề Khối Register File}
-\title{Thiết kế và Kiểm chứng Khối Register File cho Bộ tăng tốc GEMM INT8 trên Chipyard SoC}
+\reporttype{Báo cáo kỹ thuật Register File và Main FSM}
+\title{Thiết kế và kiểm chứng Register File và Main FSM cho bộ tăng tốc GEMM INT8 trên Chipyard SoC}
 \advisor{& [Học hàm, học vị và Họ tên GVHD] &}
 \stuname{%
   & Nguyễn Duy Nhất & [MSSV] \\
@@ -84,6 +84,7 @@
 \clearpage
 \input{chapters/01_register_file.tex}
 
-% Chương Main FSM (chapters/02_main_fsm.tex) bổ sung khi khối Main FSM hoàn thành
+\clearpage
+\input{chapters/02_main_fsm.tex}
 
 \end{document}

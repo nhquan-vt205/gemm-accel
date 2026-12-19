@@ -1,0 +1,430 @@
+\section{Thiết kế và kiểm chứng Main FSM}
+\label{chap:fsm}
+
+\subsection{Luồng xử lý một chuỗi descriptor}
+
+Khi lệnh \sig{START} được chấp nhận, Register File lưu địa chỉ descriptor
+đầu tiên vào \sig{o_cfg_desc_ptr}. Khối \sig{gemm_main_fsm} nhận địa chỉ này cùng xung
+\sig{i_start_pulse}. Mỗi descriptor mô tả một phép nhân ma trận, gọi là một
+\textit{job}. Một tác vụ gồm các job đánh số từ 0 theo thứ tự con trỏ
+\sig{NEXT_PTR}. Cờ \sig{LAST} đánh dấu job cuối.
+
+\begin{figure}[H]
+\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[
+  font=\small, unit/.style={blk,minimum height=2.1cm,minimum width=3.45cm},
+  wide/.style={blkd,minimum height=1.15cm,minimum width=15.45cm},
+  link/.style={draw=teal!65!black,->,line width=.9pt},
+  tag/.style={font=\footnotesize,align=center,inner sep=3pt}]
+  \node[wide] (ctrl) at (6,3.2)
+    {\sig{u_ctrl} \quad Điều khiển tác vụ, cấp quyền, xử lý lỗi và reset mềm};
+  \node[unit] (rd) at (0,0)
+    {\sig{u_rd} \quad Đọc\\[3pt]FETCH và LOAD\\\sig{u_chk} kiểm tra};
+  \node[blkc,minimum height=1.25cm,minimum width=1.45cm] (slot) at (3,0)
+    {\sig{slot}\\1 job};
+  \node[unit] (cp) at (6,0)
+    {\sig{u_cp} \quad Tính\\[3pt]Cấu hình PE\\Giữ cấu hình};
+  \node[unit] (wr) at (12,0)
+    {\sig{u_wr} \quad Ghi\\[3pt]STORE\_C\\Đếm job xong};
+  \node[wide] (sb) at (6,-3.2)
+    {\sig{u_sb} \quad Chọn bank và theo dõi quyền sử dụng A, B, BIAS, C};
+  \draw[dat] (rd.east) -- (slot.west);
+  \draw[dat] (slot.east) -- (cp.west);
+  \draw[dat] (cp.east) -- node[tag,above]{\sig{C_HAND}} node[tag,below]{\sig{go_s}} (wr.west);
+  \foreach \id/\phase in {rd/r,cp/c,wr/s}{
+    \draw[link,<->] (ctrl.south -| \id.north) -- node[tag,right]{\texttt{want\_\phase}\\\texttt{go\_\phase}} (\id.north);
+  }
+  \draw[link,<->] (rd.south) -- node[tag,right]{Chọn, giữ\\bank đầu vào} (rd.south |- sb.north);
+  \draw[link,<->] (cp.south) -- node[tag,right]{Giữ C, nhả\\A, B, BIAS} (cp.south |- sb.north);
+  \draw[link] (wr.south) -- node[tag,right]{Nhả C} (wr.south |- sb.north);
+\end{tikzpicture}
+\end{adjustbox}
+\caption{Luồng job và các tín hiệu điều khiển bên trong Main FSM}
+\label{fig:fsm_arch}
+\end{figure}
+
+Main FSM có ba bộ điều khiển pha phụ trách đọc dữ liệu, tính toán và ghi
+kết quả. Mỗi bộ dùng một tài nguyên riêng là kênh đọc DMA, mảng tính toán
+hoặc kênh ghi DMA. Chẳng hạn, khi job 0 đang ghi kết quả, job 1 có thể
+tính và job 2 có thể nạp A. Mỗi bộ điều khiển gửi yêu cầu qua tín hiệu
+\sig{want_*}. Khi nhận được tín hiệu cho phép \sig{go_*}, bộ điều khiển lưu
+tham số tại cạnh lên của clock và phát xung khởi động trong chu kỳ kế tiếp. Nhiều lệnh có thể được cấp trong cùng một chu kỳ nếu còn đủ bank và không có
+lỗi hay yêu cầu reset đang chặn.
+
+Giữa bộ điều khiển đọc và bộ điều khiển tính toán có một vùng đệm cấu
+hình (\sig{slot}) chứa được một job. Vùng này chỉ lưu cấu hình, không lưu
+dữ liệu ma trận. Khi nhận \sig{i_pe_done}, bộ điều khiển tính toán chuyển
+từ \sig{C_RUN} sang \sig{C_HAND} và giữ cấu hình của job cho tới khi bộ
+điều khiển ghi tiếp nhận. Ma trận kết quả vẫn nằm trong bank C, nên khi bàn
+giao job giữa hai pha, Main FSM chỉ chuyển cấu hình và chỉ số bank.
+
+\subsection{Kiểm tra descriptor và phát lệnh DMA}
+
+Mỗi lần FETCH, kênh đọc trả 16 word 32 bit. Bộ điều khiển đọc lưu các word
+0 đến 10 theo \sig{i_desc_idx}, bỏ qua TAG ở word 11 và ghi nhận trường hợp
+có bit khác 0 trong các word dự trữ 12 đến 15. Bước kiểm tra descriptor
+(\sig{R_CHECK}) diễn ra ở chu kỳ sau khi nhận \sig{i_rd_done}. Vì vậy, word
+cuối vẫn được kiểm tra khi nó đến cùng cạnh với xung hoàn tất. Nếu FETCH
+lỗi, bộ điều khiển đọc dừng và bỏ dữ liệu vừa nhận.
+
+\begin{table}[H]
+\centering
+\caption{Điều kiện chấp nhận descriptor tại \sig{R_CHECK}}
+\label{tab:fsm_check}
+\begin{footnotesize}
+\begin{tabular}{@{}L{0.24} L{0.76}@{}}
+\toprule
+Trường & Điều kiện \\
+\midrule
+Kích thước & $1\leq M\leq32$. $N,K$ là bội của 4 thuộc $[4,32]$. Kiểm tra cả 8 bit của mỗi trường trước khi lưu giá trị 6 bit.\\
+Địa chỉ & Địa chỉ A và C phải chia hết cho 4. B phải chia hết cho 4 khi nạp mới, BIAS khi bật hậu xử lý. Nếu chưa phải job cuối, \sig{NEXT_PTR} phải chia hết cho 64.\\
+Stride & 0 dùng độ dài hàng. Giá trị khác 0 phải chia hết cho 4 và đủ chứa một hàng, kể cả stride B khi dùng lại B.\\
+Cờ & ReLU yêu cầu hậu xử lý. Dùng lại B yêu cầu có job trước với cùng $K,N$.\\
+Dự trữ & Các bit dự trữ trong DIM, stride C, cờ, lượng dịch và word 12 đến 15 phải bằng 0.\\
+\bottomrule
+\end{tabular}
+\end{footnotesize}
+\end{table}
+
+\begin{table}[H]
+\centering
+\caption{Kích thước truyền cho từng loại lệnh DMA}
+\label{tab:fsm_dma}
+\begin{footnotesize}
+\begin{tabular}{@{}L{0.25} C{0.15} C{0.2} C{0.19} C{0.21}@{}}
+\toprule
+Pha & Số hàng & Số word/hàng & Stride (byte) & Bank \\
+\midrule
+FETCH & 1 & 16 & 64 & 0 \\
+LOAD\_BIAS & 1 & $N$ & $4N$ & \sig{bbias} \\
+LOAD\_A & $M$ & $K/4$ & \sig{lda} & \sig{ba} \\
+LOAD\_B & $K$ & $N/4$ & \sig{ldb} & \sig{bb} \\
+STORE\_C (INT32) & $M$ & $N$ & \sig{ldc} & \sig{bc} \\
+STORE\_C (INT8) & $M$ & $N/4$ & \sig{ldc} & \sig{bc} \\
+\bottomrule
+\end{tabular}
+\end{footnotesize}
+\end{table}
+
+Nếu stride bằng 0, độ dài hàng mặc định của A và B là $K$ và $N$ byte.
+Một hàng C có $4N$ byte ở chế độ INT32 hoặc $N$ byte khi bật hậu xử lý.
+Ví dụ, với $M=N=K=32$, mỗi lần nạp A hay B cần 256 word. Với cùng kích
+thước, lượng dữ liệu ghi kết quả ở chế độ INT32 là 1\,024 word, gấp bốn lần
+chế độ INT8.
+
+\subsection{Hoạt động đồng thời giữa các pha và quản lý bank}
+
+Main FSM luân phiên dùng hai bank của A và C sau mỗi descriptor hợp lệ.
+Với B, chỉ số bank chỉ đổi khi cần nạp ma trận B mới. Bank BIAS chỉ luân
+phiên khi bật hậu xử lý. Mỗi bank đầu vào có một bộ đếm \sig{rcnt} rộng 2
+bit, theo dõi số job còn cần dữ liệu trong bank. Bộ đếm tăng khi lệnh LOAD
+vào bank được cấp hoặc khi \sig{R_RB} dùng lại bank B, và giảm khi job
+tương ứng tính xong (\sig{pe_done}). Lệnh LOAD chỉ được cấp khi bộ đếm của
+bank đích bằng 0, nhờ vậy dữ liệu chưa dùng xong không bị ghi đè. Với bộ đệm C, bit \sig{wcnt} đánh dấu bank
+đang được dùng từ khi cấp COMPUTE tới khi STORE\_C hoàn tất thành công.
+
+Khi \sig{REUSE_B} bằng 1, trạng thái \sig{R_RB} tăng bộ đếm của bank B cũ
+mà không phát lệnh DMA. Nếu job trước tính xong trên bank B này tại đúng
+cạnh clock đó, bộ đếm vừa tăng vừa giảm nên giữ nguyên giá trị. Nếu thiết
+kế chỉ thực hiện phép giảm, bank B có thể bị nạp dữ liệu mới trong khi job
+sau vẫn cần dữ liệu cũ. Trong \sig{TC_FSM_015}, mô hình DMA trì hoãn lệnh nạp
+A của các job dùng lại B cho tới khi job trước còn hai chu kỳ tính. Cách
+này tạo ra hai lần \sig{R_RB} trùng cạnh với \sig{pe_done} trong mỗi lượt chạy.
+
+Khi descriptor bật \sig{WAIT_PREV}, bộ điều khiển đọc vẫn được FETCH
+descriptor đó trước khi job trước kết thúc, nhưng chỉ phát lệnh LOAD khi
+\sig{DESC_DONE_CNT} bằng chỉ số của job hiện tại, tức mọi job trước đã ghi
+xong. Trong \sig{TC_FSM_003}
+với seed 1, job 1 dùng đầu ra của job 0 làm A. Bộ điều khiển đọc phát FETCH
+cho job 1 ở chu kỳ 115. Sau khi job 0 ghi xong ở chu kỳ 258, bộ này mới phát
+LOAD\_BIAS ở chu kỳ 261 và LOAD\_A ở chu kỳ 275.
+
+Hình~\ref{fig:fsm_overlap}, \ref{fig:fsm_error} và \ref{fig:fsm_reset}
+được chụp từ GTKWave 3.3.116 khi mở tệp FST của Verilator với mô hình DMA
+và seed 1. Các vạch màu vàng đánh dấu những cạnh clock được phân tích. Với
+chu kỳ clock 10\,ns, cạnh lên thứ $n$ nằm ở thời điểm $(10n-5)$\,ns.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/fsm_tc010_overlap.png}
+\caption{Ba pha cùng hoạt động từ chu kỳ 1113 trong \sig{TC_FSM_010}}
+\label{fig:fsm_overlap}
+\end{figure}
+
+\sig{TC_FSM_010} kiểm tra khả năng hoạt động đồng thời của ba pha nạp dữ
+liệu, tính toán và ghi kết quả. Tại mốc LD+ST (11\,115\,ns) trong
+Hình~\ref{fig:fsm_overlap}, DMA nhận lệnh nạp A của job 2 từ
+\sig{0x8102_0000} vào bank 0 của bộ đệm A và lệnh ghi C của job 0 từ bank
+0 của bộ đệm C đến \sig{0x8100_4000}. Hai bank có cùng chỉ số nhưng nằm
+trong hai bộ đệm khác nhau. Tại mốc PE (11\,125\,ns), job 1 bắt đầu tính
+toán, với bank 1 của bộ đệm C được dành để lưu kết quả, trong khi DMA vẫn
+đang đọc bank 0 của bộ đệm C để ghi ra DRAM. Ba tín hiệu ứng với \sig{PERF_LOAD},
+\sig{PERF_COMPUTE} và \sig{PERF_STORE} cùng bằng 1. Trong lượt mô phỏng
+này, cả ba pha cùng hoạt động trong 264 chu kỳ.
+
+Trong testbench, số chu kỳ từ \sig{pe_start} đến \sig{pe_done} lấy theo
+mô hình thời gian của mảng tính toán, bằng $(T-1)\max(K,8)+K+8+r+4+3$, với
+$T=\lceil M/8\rceil\lceil N/8\rceil$ và $r=(M-1)\bmod 8$. Với
+$M=N=K=32$, giá trị này là 534 chu kỳ. Đây là đặc tính của mô hình, không
+phải số đo trên mảng tính toán RTL. Testbench chủ động kéo dài thời gian
+ghi để kiểm tra việc giữ bank C khi các pha chạy song song.
+
+\subsection{Kết thúc tác vụ và xử lý lỗi}
+
+Bộ điều khiển có bốn trạng thái mã hóa one-hot. Khi nhận lệnh \sig{START}
+ở \sig{T_IDLE}, bộ điều khiển tác vụ chuyển sang \sig{T_RUN}. Chỉ khi STORE\_C của job cuối
+thành công và chuỗi không có lỗi, bộ điều khiển mới phát xung DONE.
+
+\begin{table}[H]
+\centering
+\caption{Mã lỗi và địa chỉ trả về cho Register File}
+\label{tab:fsm_fault}
+\begin{footnotesize}
+\begin{tabular}{@{}C{0.1} L{0.44} L{0.46}@{}}
+\toprule
+Mã & Nguồn & Giá trị \sig{ERR_DESC_ADDR} \\
+\midrule
+1 & Con trỏ đầu chuỗi không chia hết cho 64, hoặc descriptor không đạt bước CHECK & Con trỏ đầu chuỗi hoặc địa chỉ descriptor không hợp lệ \\
+2 & LOAD\_A, LOAD\_B, LOAD\_BIAS & Địa chỉ descriptor đang nạp dữ liệu \\
+3 & STORE\_C & Địa chỉ descriptor đang ghi kết quả \\
+4 & FETCH & Địa chỉ descriptor của lần FETCH bị lỗi \\
+\bottomrule
+\end{tabular}
+\end{footnotesize}
+\end{table}
+
+Khi một chuỗi phát sinh nhiều lỗi, bộ điều khiển ưu tiên job có chỉ số
+nhỏ nhất, gọi chỉ số này là $f$. Logic tổ hợp \sig{blk_idx} xác định $f$
+từ lỗi đã lưu và các lỗi đọc, ghi hoặc CHECK vừa phát sinh. Bộ điều khiển
+không cấp lệnh mới cho các job có chỉ số lớn hơn hoặc bằng $f$, còn các pha
+đã khởi động vẫn được chạy đến khi hoàn tất. Khi các job trước $f$ đã ghi thành công
+và không còn pha đang chạy, bộ điều khiển báo ERROR với
+$\texttt{DESC\_DONE\_CNT}=f$.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/fsm_tc011_errors.png}
+\caption{FETCH và STORE cùng lỗi ở chu kỳ 226 trong \sig{TC_FSM_011}}
+\label{fig:fsm_error}
+\end{figure}
+
+Tại mốc RD+WR (2\,255\,ns), FETCH descriptor \sig{0x8000_1100} của
+job 2 và STORE tới \sig{0x8100_4000} của job 0 cùng báo lỗi. Do job 1
+đã bắt đầu tính, bộ điều khiển chờ \sig{pe_done} tại 2\,275\,ns nhưng không
+cấp lệnh ghi kết quả của job này. Tại 2\,295\,ns, FSM phát xung ERROR với
+mã lỗi 3, địa chỉ descriptor lỗi \sig{0x8000_1000} của job 0 và
+\sig{DESC_DONE_CNT} bằng 0. Khi trở về \sig{T_IDLE}, cả ba bộ điều khiển
+pha trở về trạng thái chờ và cờ \sig{slot_v} được xóa. Tác vụ kế tiếp khởi động được mà không cần reset.
+
+\subsection{Reset mềm khi DMA đang truyền dữ liệu}
+
+Khi nhận \sig{i_soft_req} ở \sig{T_RUN}, bộ điều khiển ngừng cấp lệnh mới
+ngay trong chu kỳ nhận yêu cầu và chuyển sang \sig{T_SOFT}. Tại đây, tín
+hiệu abort được giữ cho từng kênh DMA còn lệnh đang chạy. Kênh DMA không phát
+burst mới nhưng vẫn phải truyền xong burst đang thực hiện và nhận phản hồi
+tương ứng trước khi trở về trạng thái rỗi. Khi cả hai kênh đã rỗi, bộ điều
+khiển chuyển sang \sig{T_CLR} và phát \sig{o_soft_clr} trong một chu kỳ để
+xóa trạng thái tác vụ, đồng thời hủy lượt tính còn dang dở. Nếu nhận yêu cầu
+khi đang ở \sig{T_IDLE}, bộ điều khiển chuyển thẳng đến \sig{T_CLR}.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[every node/.style={font=\small},
+  st/.style={blk,minimum width=2.4cm,minimum height=.85cm},
+  cond/.style={font=\footnotesize,align=center,inner sep=3pt}]
+  \node[st] (idle) at (0,0) {\sig{T_IDLE}};
+  \node[st] (run) at (8,0) {\sig{T_RUN}};
+  \node[st] (clr) at (0,-2.2) {\sig{T_CLR}};
+  \node[st] (drain) at (8,-2.2) {\sig{T_SOFT}};
+  \draw[dat] ([yshift=2mm]idle.east) -- node[cond,above]{START} ([yshift=2mm]run.west);
+  \draw[dat] ([yshift=-2mm]run.west) -- node[cond,below]{DONE hoặc ERROR} ([yshift=-2mm]idle.east);
+  \draw[dat] (run.south) -- node[cond,left]{Reset mềm} (drain.north);
+  \draw[dat] (drain.west) -- node[cond,below]{Hai kênh DMA rỗi} (clr.east);
+  \draw[dat] ([xshift=5mm]idle.south) -- node[cond,right]{Reset mềm} ([xshift=5mm]clr.north);
+  \draw[dat] ([xshift=-5mm]clr.north) -- node[cond,left]{Sau 1\\chu kỳ} ([xshift=-5mm]idle.south);
+\end{tikzpicture}
+\caption{Các chuyển trạng thái của bộ điều khiển tác vụ}
+\label{fig:fsm_task}
+\end{figure}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/fsm_tc012_reset.png}
+\caption{Reset mềm trong lúc cả hai kênh DMA bận ở \sig{TC_FSM_012}}
+\label{fig:fsm_reset}
+\end{figure}
+
+Trong Hình~\ref{fig:fsm_reset}, FSM nhận yêu cầu ở 5\,835\,ns. Tại
+5\,845\,ns, cả hai kênh đều nhận abort. Ở 5\,875\,ns, kênh đọc báo
+\sig{rd_done} và kênh ghi báo \sig{wr_error}. Hai tín hiệu \sig{done_pulse}
+và \sig{err_pulse} vẫn bằng 0. Tại 5\,895\,ns, cả hai kênh đã rỗi và
+\sig{soft_clr} lên 1. Các lần đọc qua AXI4-Lite sau thời điểm này cho thấy \sig{STATUS},
+số job hoàn tất, địa chỉ lỗi và bốn bộ đếm PERF đều về 0, còn
+\sig{DESC_PTR} giữ nguyên.
+
+Ở \sig{TC_FSM_013} với DMA RTL và seed 1, FSM nhận reset trong lúc STORE
+ở chu kỳ 2769. Slave nhận word cuối ở chu kỳ 2797 và DMA nhận phản hồi B
+ở chu kỳ 2798. FSM phát \sig{soft_clr} ở chu kỳ 2802. Trong lượt chạy này, thời gian từ
+lúc nhận yêu cầu đến khi phát \sig{soft_clr} là 33 chu kỳ. Đây không phải
+độ trễ cố định, vì nó phụ thuộc vào giao dịch DMA đang truyền và thời gian
+chờ trên kênh W.
+
+\subsection{Kết quả kiểm chứng và tổng hợp}
+
+Testbench ghi \sig{DESC_PTR} và \sig{CTRL}, đọc trạng thái và bộ đếm qua
+AXI4-Lite của Register File RTL. Từ nội dung descriptor, mô hình tham chiếu
+tính trước các tham số lệnh DMA và cấu hình PE để đối chiếu với giá trị do
+FSM tạo ra. Các assertion kiểm tra mã hóa one-hot,
+cấp quyền, sử dụng bank, độ rộng xung và việc xóa các trạng thái trung gian sau lỗi. Khi
+dùng DMA RTL, slave AXI tạo khoảng chờ ở kênh AR và W. Bộ kiểm tra đối chiếu
+địa chỉ từng word, số word đã truyền và giới hạn 4\,KiB của mỗi burst.
+
+Bảng~\ref{tab:fsm_tc} liệt kê 15 kịch bản có chủ đích và ba bộ chuỗi ngẫu
+nhiên. Các kịch bản \sig{TC_FSM_009}, \sig{TC_FSM_011}, \sig{TC_FSM_012} và
+\sig{TC_FSM_015} cần điều khiển chính xác phản hồi DMA tại một cạnh clock
+để tái hiện trường hợp đặc biệt, nên chỉ chạy với mô hình DMA. 11 kịch bản
+còn lại và ba bộ ngẫu nhiên được chạy với cả DMA RTL. Trong các kịch bản
+reset mềm, testbench còn kiểm tra \sig{soft_req} được gửi khi pha cần kiểm
+tra vẫn đang hoạt động.
+
+\begingroup\footnotesize
+\begin{longtable}{@{}L{0.16} L{0.42} L{0.42}@{}}
+\caption{Kịch bản kiểm thử \sig{gemm_main_fsm}}
+\label{tab:fsm_tc} \\
+\toprule
+\textbf{Kịch bản} & \textbf{Tình huống kiểm thử} & \textbf{Điều kiện đạt} \\
+\midrule
+\endfirsthead
+\caption[]{Kịch bản kiểm thử \sig{gemm_main_fsm} (tiếp theo)} \\
+\toprule
+\textbf{Kịch bản} & \textbf{Tình huống kiểm thử} & \textbf{Điều kiện đạt} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\sig{TC_FSM_001} & Ba tác vụ liên tiếp với $M=N=K=8$, $M=N=K=32$ và $M=1$, $N=K=4$. & Đúng kích thước lệnh DMA và số chu kỳ tính, DONE ngay sau lần ghi cuối. \\
+\sig{TC_FSM_002} & Bốn descriptor có stride khác 0, dùng lại B, hậu xử lý, ReLU và \sig{QSHIFT = 31}. & Không nạp lại B, BIAS đổi bank theo hậu xử lý, bỏ qua \sig{NEXT_PTR} ở job cuối. \\
+\sig{TC_FSM_003} & A của job 1 là đầu ra INT8 của job 0. & FETCH của job 1 được thực hiện trước, LOAD chờ STORE của job 0 hoàn tất. \\
+\sig{TC_FSM_004} & Lần lượt đặt từng bit thấp của \sig{DESC_PTR}, sau đó dùng con trỏ đúng. & Không phát lệnh DMA, mã 1 sau hai chu kỳ, địa chỉ lỗi bằng con trỏ. \\
+\sig{TC_FSM_005} & 33 descriptor sai kích thước, căn địa chỉ, stride, cờ, trường dự trữ hoặc phụ thuộc B. & Mã 1, đúng địa chỉ lỗi và số job đã ghi, kể cả khi lỗi nằm ở job thứ hai. \\
+\sig{TC_FSM_006} & Lỗi ở LOAD\_A, LOAD\_B, LOAD\_BIAS và FETCH của job 2. & Lỗi nạp trả mã 2, lỗi FETCH trả mã 4, hai job trước ghi xong. \\
+\sig{TC_FSM_007} & Lỗi ở lần STORE đầu tiên, sau đó chạy chuỗi mới. & Mã 3, bỏ job còn trong \sig{slot} và \sig{C_HAND}, không ghi tới địa chỉ cũ. \\
+\sig{TC_FSM_008} & FETCH của job 2 lỗi trước khi kênh ghi báo lỗi STORE của job 0. & Giữ mã 3 của job 0, \sig{DESC_DONE_CNT} bằng 0. \\
+\sig{TC_FSM_009} & Reset mềm khi không có tác vụ, trong FETCH, LOAD, tính, ghi, trùng \sig{wr_done} và khi hai kênh cùng bận. & Một xung \sig{soft_clr} sau khi DMA rỗi, không phát DONE hay ERROR, giữ \sig{DESC_PTR}, PERF về 0, tác vụ sau đạt. \\
+\sig{TC_FSM_010} & Bảy job $M=N=K=32$ dùng lại B, kéo dài thời gian ghi. & Không nạp đè bank, hai bank C độc lập, có chu kỳ cả ba pha cùng chạy. \\
+\sig{TC_FSM_011} & Lỗi đọc và ghi cùng cạnh. Lỗi ghi trùng cạnh cấp COMPUTE. & Giữ lỗi của job có chỉ số nhỏ nhất, không cấp COMPUTE cho job bị chặn. \\
+\sig{TC_FSM_012} & Reset trùng lần ghi cuối thành công. Reset khi hai kênh bận và kênh ghi báo lỗi. & Tác vụ bị hủy không phát DONE hay ERROR. \\
+\sig{TC_FSM_013} & Reset khi không có tác vụ và trong FETCH, LOAD, tính, ghi của job $M=N=K=32$. & Không xóa khi còn burst hoặc phản hồi B, không chờ PE, mỗi lần chạy lại đều DONE. \\
+\sig{TC_FSM_014} & Hàng A, B, C và BIAS vượt biên 4\,KiB với INT32, INT8 và stride tới 65\,532 byte. & Đúng tham số lệnh và địa chỉ từng word, không burst nào vượt biên 4\,KiB. \\
+\sig{TC_FSM_015} & Ba job $M=N=K=32$, hai job sau dùng lại B. \sig{R_RB} trùng \sig{pe_done} của job trước. & Mỗi tác vụ có lần trùng cạnh, số lượt dùng bank B không đổi, B không bị nạp đè. \\
+\sig{random_s101}, \sig{s202}, \sig{s303} & Mỗi bộ 14 chuỗi dài 1 đến 7 job, sinh từ mô hình lập lịch. & Đúng lệnh DMA, cấu hình PE, thứ tự ghi, \sig{STATUS} và PERF. \\
+\end{longtable}
+\endgroup
+
+\begin{table}[H]
+\centering
+\caption{Kết quả hồi quy Main FSM với Verilator 5.020}
+\label{tab:fsm_results}
+\begin{footnotesize}
+\begin{tabular}{@{}L{0.44} C{0.21} C{0.17} C{0.18}@{}}
+\toprule
+Cấu hình & Số bộ dữ liệu & Seed & Số lượt đạt / tổng số lượt \\
+\midrule
+Mô hình DMA, kịch bản có chủ đích & 15 & 1--5 & 75/75 \\
+Mô hình DMA, chuỗi ngẫu nhiên & 3 & 1--3 & 9/9 \\
+DMA RTL, slave AXI mô phỏng (11 kịch bản và 3 bộ ngẫu nhiên) & 14 & 1--3 & 42/42 \\
+\bottomrule
+\end{tabular}
+\end{footnotesize}
+\end{table}
+
+\paragraph{Đối chiếu dữ liệu.}
+Với seed dữ liệu 11 và seed mô phỏng 7, mỗi cấu hình DMA chạy cùng
+1\,200 chuỗi gồm 4\,794 job. Trong đó 1\,083 job dùng lại B và 639 job
+dùng trực tiếp kết quả trước làm A. Chương trình kiểm tra dùng các lệnh do RTL phát ra để cập nhật mô hình bộ
+nhớ hai bank, tính kết quả GEMM bằng mô hình tham chiếu \sig{gemm_golden.py}
+và ghi kết quả vào mô hình DRAM khi STORE hoàn tất. Nội dung DRAM khớp với
+mô hình thực hiện tuần tự ở cả 1\,200 chuỗi trong mỗi cấu hình. Phép thử
+này đánh giá thứ tự phát lệnh và việc quản lý dữ liệu giữa các job. SRAM và
+mảng tính toán trong phép thử là mô hình, nên kết quả không xác nhận tính
+đúng của mảng tính toán RTL.
+
+\paragraph{Kiểm tra descriptor và xử lý lỗi.}
+Với mỗi cấu hình DMA, testbench chạy riêng từng descriptor như một tác vụ
+một job. FSM chấp nhận đủ 4\,096 descriptor hợp lệ, ứng với mọi tổ hợp kích
+thước và định dạng đầu ra. FSM từ chối cả 926 descriptor không hợp lệ, gồm
+720 descriptor sai kích thước và 206 descriptor có một bit dự trữ bằng 1.
+Ngoài ra, testbench chạy 1\,200 chuỗi có chèn lỗi DMA ngẫu nhiên cho mỗi cấu
+hình, mỗi mã lỗi 300 chuỗi. FSM trả đúng địa chỉ descriptor lỗi và số job
+đã ghi thành công theo kết quả kỳ vọng.
+
+\paragraph{Kiểm thử đột biến.}
+
+Sáu biến thể RTL được tạo bằng cách sửa logic ở các điểm sau: bỏ điều kiện
+chờ \sig{WAIT_PREV}, chọn sai bank B, cấp COMPUTE khi lỗi ghi vừa đến, giữ
+slot sau lỗi, tăng \sig{DESC_DONE_CNT} khi reset trùng cạnh ghi hoàn tất, và
+chỉ giảm bộ đếm bank B khi \sig{R_RB} xảy ra cùng cạnh với \sig{pe_done}.
+Testbench phát hiện cả sáu biến thể. Biến thể cuối chỉ làm sai bộ đếm khi
+thao tác tăng và giảm xảy ra tại cùng một cạnh clock. Nếu bỏ \sig{TC_FSM_015}, trong
+121 lượt hồi quy còn lại chỉ có \sig{random_s303} với seed 2 và 3 phát hiện
+được biến thể này.
+
+\paragraph{Kết quả tổng hợp.}
+Khối \sig{gemm_main_fsm} được tổng hợp độc lập bằng Yosys 0.33 cho dòng
+FPGA Xilinx 7-series. Kết quả dùng 2\,056 LUT, 1\,811 flip-flop và 50 phần
+tử CARRY4, không dùng DSP hay BRAM.
+Kết quả chưa bao gồm đặt và định tuyến, nên chưa xác nhận mục tiêu 100\,MHz.
+
+\FloatBarrier
+\subsection{Nhận xét kết quả}
+\label{sec:fsm_results}
+
+Main FSM đạt 126/126 lượt mô phỏng, gồm 84 lượt với mô hình DMA và 42 lượt
+với DMA RTL. Trong các chuỗi đã kiểm tra, kết quả trên mô hình DRAM khớp với
+mô hình thực hiện tuần tự, kể cả khi job dùng lại B hoặc dùng đầu ra của job
+trước làm A. Kết quả mô phỏng cũng ghi nhận các khoảng ba pha nạp, tính và
+ghi cùng hoạt động. Do mảng tính toán và SRAM trong testbench vẫn là mô hình,
+các thử nghiệm chưa kiểm tra trực tiếp phép tính của mảng tính toán RTL. Mục
+tiêu 100\,MHz cũng cần được xác nhận sau đặt và định tuyến.
+
+\clearpage
+\section*{Kết luận}
+\addcontentsline{toc}{section}{Kết luận}
+
+Register File và Main FSM đã được thiết kế bằng SystemVerilog và kiểm chứng
+trên Verilator 5.020. Register File nhận lệnh từ CPU qua AXI4-Lite, lưu
+địa chỉ descriptor đầu tiên khi chấp nhận \sig{START} và cung cấp trạng thái,
+mã lỗi cùng bốn bộ đếm hiệu năng cho CPU. Main FSM được tổ chức thành các bộ
+điều khiển riêng cho ba pha nạp dữ liệu, tính toán và ghi kết quả. Cơ chế hai
+bank cho phép các pha của những job khác nhau hoạt động đồng thời khi thỏa
+điều kiện cấp quyền và sử dụng bank. Khi có lỗi, Main FSM ưu tiên job có chỉ
+số nhỏ nhất. Khi reset mềm, Main FSM ngừng cấp lệnh mới và chờ các kênh DMA
+hoàn tất giao dịch đang thực hiện, bao gồm nhận phản hồi tương ứng, trước khi
+xóa trạng thái tác vụ.
+
+\begin{table}[H]
+\centering
+\caption*{Tổng hợp thiết kế và kiểm chứng Register File và Main FSM}
+\begingroup\footnotesize\setlength{\tabcolsep}{4pt}\renewcommand{\arraystretch}{1.1}
+\begin{tabular}{@{}L{0.22} L{0.39} L{0.39}@{}}
+\toprule
+\textbf{Tiêu chí} & \textbf{Register File (\sig{gemm_register_file})} & \textbf{Main FSM (\sig{gemm_main_fsm})} \\
+\midrule
+Cấu trúc RTL & 4 module: giao tiếp AXI4-Lite, giải mã và trạng thái, bộ đếm PERF, module đỉnh. & 7 module: điều khiển tác vụ, Đọc kèm kiểm tra descriptor, Tính, Ghi, quản lý bank, module đỉnh. \\
+Kiểm thử chức năng & 18 kịch bản $\times$ 5 seed và 3 bộ ngẫu nhiên $\times$ 3 seed, đạt 99/99. & 15 kịch bản có chủ đích $\times$ 5 seed, 3 bộ ngẫu nhiên $\times$ 3 seed và 42 lượt với DMA RTL, đạt 126/126. \\
+Kiểm tra bổ sung & 101 bộ ngẫu nhiên dài hơn $\times$ 3 seed, đạt 303/303. & Với mỗi cấu hình DMA: 1\,200 chuỗi khớp mô hình DRAM tham chiếu; chấp nhận 4\,096 descriptor hợp lệ, từ chối 926 descriptor sai; 1\,200 chuỗi có chèn lỗi DMA. \\
+Kiểm thử đột biến & 14/14 với kịch bản có chủ đích, 4/4 với bộ ngẫu nhiên, 4/4 ở đường đọc PERF. & 6/6 biến thể RTL. \\
+Tổng hợp Yosys & 283 flip-flop, 326 LUT. & 1\,811 flip-flop, 2\,056 LUT. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Các kết quả trên xác nhận chức năng trong phạm vi các lượt mô phỏng đã
+thực hiện và còn ba giới hạn. Thứ nhất, mô phỏng hai trạng thái trên Verilator
+chưa xác minh được giá trị X hoặc Z sau reset. Thứ hai, trong môi trường kiểm
+chứng Main FSM, mảng tính toán và SRAM được thay bằng mô hình, chưa dùng RTL
+của hai khối này, nên cần kiểm chứng tiếp khi tích hợp toàn bộ bộ tăng tốc.
+Thứ ba, kết quả tổng hợp chưa qua đặt và định tuyến, nên tần số 100\,MHz chưa
+được xác nhận trên FPGA.
