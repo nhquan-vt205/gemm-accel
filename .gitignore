@@ -26,6 +26,7 @@ usage_statistics_webtalk.*
 docs/**/latex/*.log
 docs/**/latex/main.pdf
 docs/modules/register_file/latex/guide.pdf
+docs/modules/main_fsm/latex/guide.pdf
 report/rf_fsm/report.log
 report/rf_fsm/report.lof
 report/rf_fsm/report.lot
