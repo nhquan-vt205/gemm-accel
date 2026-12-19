@@ -236,12 +236,13 @@ WSL Ubuntu 24.04 (trước đó cũng đã PASS trên GCC 11.4, Ubuntu 22.04). C
 ### 8.1. Kiểm thử đột biến (mutation)
 
 Cài lỗi cố ý vào RTL (bản sao, không đổi repo), **tắt toàn bộ SVA trong RTL**, chạy TC đích và TC_RF_018 (seed 1).
-Test phải FAIL thì TB mới được coi là bắt được lỗi.
+Test phải FAIL thì TB mới được coi là bắt được lỗi. Chạy `python3 src/sim/scripts/check_rf_mutations.py`
+tại thư mục gốc để tái hiện cả bảng này và bảng R1–R4 bên dưới. Lỗi biên dịch hoặc timeout không được tính là phát hiện.
 
 | Mã | Lỗi cài vào | TC đích | TC_RF_018 | Bắt bởi |
 |---|---|---|---|---|
 | M01 | Chấp nhận START khi đang bận | FAIL | FAIL | AS-03 (checker) |
-| M02 | START thắng SOFT_RESET | FAIL | FAIL | AS-08 (checker) |
+| M02 | SOFT_RESET không còn chặn START | FAIL | FAIL | AS-08 (checker) |
 | M03 | DESC_PTR bỏ qua wstrb | FAIL | FAIL | đọc lại DESC_PTR |
 | M04 | Chấp nhận START dù có `i_soft_clr` | FAIL | PASS | BB-05 (checker) |
 | M05 | Đảo bit BUSY/DONE trong STATUS | FAIL | FAIL | đọc STATUS |
