@@ -1,0 +1,7 @@
+{
+  "data_seed": 101,
+  "vectors": 200,
+  "format_version": 1,
+  "module": "gemm_register_file",
+  "generator": "model/gen/gen_register_file_tc.py"
+}

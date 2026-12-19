@@ -1,3 +1,9 @@
+# Register File smoke subset
+tb_gemm_register_file unit/register_file/TC_RF_001
+tb_gemm_register_file unit/register_file/TC_RF_003
+tb_gemm_register_file unit/register_file/TC_RF_004
+tb_gemm_register_file unit/register_file/TC_RF_007
+
 # Directed reset template
 tb_gemm_reset_sync unit/reset_sync/TC_RST_001
 tb_gemm_reset_sync unit/reset_sync/TC_RST_002

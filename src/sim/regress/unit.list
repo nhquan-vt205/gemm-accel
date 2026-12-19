@@ -1,3 +1,23 @@
+# Directed Register File unit tests
+tb_gemm_register_file unit/register_file/TC_RF_001
+tb_gemm_register_file unit/register_file/TC_RF_002
+tb_gemm_register_file unit/register_file/TC_RF_003
+tb_gemm_register_file unit/register_file/TC_RF_004
+tb_gemm_register_file unit/register_file/TC_RF_005
+tb_gemm_register_file unit/register_file/TC_RF_006
+tb_gemm_register_file unit/register_file/TC_RF_007
+tb_gemm_register_file unit/register_file/TC_RF_008
+tb_gemm_register_file unit/register_file/TC_RF_009
+tb_gemm_register_file unit/register_file/TC_RF_010
+tb_gemm_register_file unit/register_file/TC_RF_011
+tb_gemm_register_file unit/register_file/TC_RF_012
+tb_gemm_register_file unit/register_file/TC_RF_013
+tb_gemm_register_file unit/register_file/TC_RF_014
+tb_gemm_register_file unit/register_file/TC_RF_015
+tb_gemm_register_file unit/register_file/TC_RF_016
+tb_gemm_register_file unit/register_file/TC_RF_017
+tb_gemm_register_file unit/register_file/TC_RF_018
+
 # Directed reset template
 tb_gemm_reset_sync unit/reset_sync/TC_RST_001
 tb_gemm_reset_sync unit/reset_sync/TC_RST_002
