@@ -1,0 +1,89 @@
+% Bao cao Ky thuat -- Khoi Register File trong Bo tang toc GEMM INT8
+% Bien dich bang pdfLaTeX (Overleaf hoac TeX Live / TinyTeX)
+\documentclass[oneside,final]{hcmut-report}
+\usepackage{codespace}
+
+% Tables & layout
+\usepackage{array,longtable,multirow,tabularx,ragged2e}
+
+% Lists
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=3pt}
+
+% Graphics, captions & float control
+\usepackage{caption,float,placeins,needspace}
+\usepackage[export]{adjustbox}
+\captionsetup{font=small,labelfont=bf,skip=6pt}
+
+% TikZ for architectural block diagrams and FSM diagrams
+\usetikzlibrary{arrows.meta,positioning,fit,calc,shapes.geometric}
+\tikzset{
+  >={Stealth[length=2.1mm]},
+  blk/.style={draw=blue!55!black,line width=0.8pt,fill=blue!4,rounded corners=2pt,align=center,font=\small,inner sep=4pt},
+  blkd/.style={draw=teal!65!black,line width=0.8pt,fill=teal!6,rounded corners=2pt,align=center,font=\small,inner sep=4pt},
+  blkn/.style={draw=red!65!black,line width=0.9pt,fill=red!6,rounded corners=2pt,align=center,font=\small,inner sep=4pt},
+  blkc/.style={draw=black!65,line width=0.8pt,fill=gray!5,rounded corners=2pt,align=center,font=\small,inner sep=4pt},
+  ctl/.style={->,draw=red!65!black,line width=0.85pt},
+  dat/.style={->,draw=blue!65!black,line width=1.15pt},
+  lbl/.style={font=\scriptsize,align=center,inner sep=1.5pt},
+}
+
+% Table column helpers matching overall width cleanly
+\newcolumntype{L}[1]{>{\RaggedRight\arraybackslash}p{\dimexpr#1\linewidth-2\tabcolsep\relax}}
+\newcolumntype{C}[1]{>{\Centering\arraybackslash}p{\dimexpr#1\linewidth-2\tabcolsep\relax}}
+\newcolumntype{R}[1]{>{\RaggedLeft\arraybackslash}p{\dimexpr#1\linewidth-2\tabcolsep\relax}}
+
+% Inline RTL signal/module identifier helper (inherits surrounding font size)
+\DeclareRobustCommand{\sig}[1]{\texttt{\detokenize{#1}}}
+\pdfstringdefDisableCommands{\def\sig#1{\detokenize{#1}}}
+\makeatletter\g@addto@macro\UrlBreaks{\do\_}\makeatother
+
+% Configurations for Cover Page
+\deptname{Khoa Khoa học và Kỹ thuật Máy tính}
+\coursename{[Tên môn học -- Đồ án Tốt nghiệp]}
+\reporttype{Báo cáo Kỹ thuật Chuyên đề Khối Register File}
+\title{Thiết kế và Kiểm chứng Khối Register File cho Bộ tăng tốc GEMM INT8 trên Chipyard SoC}
+\advisor{& [Học hàm, học vị và Họ tên GVHD] &}
+\stuname{%
+  & Nguyễn Duy Nhất & [MSSV] \\
+}
+\reporttime{Tháng 12 năm 2026}
+
+\addto\captionsvietnamese{%
+  \renewcommand*{\contentsname}{Mục lục}%
+  \renewcommand*{\listfigurename}{Danh mục hình vẽ}%
+  \renewcommand*{\listtablename}{Danh mục bảng biểu}%
+  \renewcommand*{\lstlistingname}{Đoạn mã}%
+  \renewcommand*{\lstlistlistingname}{Danh sách đoạn mã}%
+  \renewcommand*{\figurename}{Hình}%
+  \renewcommand*{\tablename}{Bảng}%
+}
+
+\AtBeginDocument{%
+  \counterwithin{lstlisting}{section}%
+}
+
+\AddToHook{cmd/section/before}{\FloatBarrier}
+\setlength{\emergencystretch}{3em}
+
+\begin{document}
+\pagenumbering{Alph}
+\coverpage%
+
+\pagenumbering{roman}
+\tableofcontents
+\clearpage
+\listoffigures
+\listoftables
+\lstlistoflistings{}
+
+\clearpage
+\pagenumbering{arabic}
+\input{chapters/00_mo_dau.tex}
+
+\clearpage
+\input{chapters/01_register_file.tex}
+
+% Chương Main FSM (chapters/02_main_fsm.tex) bổ sung khi khối Main FSM hoàn thành
+
+\end{document}

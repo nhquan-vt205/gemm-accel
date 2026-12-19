@@ -1,0 +1,18 @@
+\section*{Lời mở đầu}
+\addcontentsline{toc}{section}{Lời mở đầu}
+
+Trong bộ tăng tốc \texttt{gemm\_accel}, CPU khởi động phép nhân ma trận tổng quát (\textit{General Matrix Multiplication}, GEMM) bằng cách ghi địa chỉ bảng mô tả tác vụ rồi phát lệnh \texttt{START}. Trong khi bộ tăng tốc xử lý dữ liệu số nguyên có dấu 8 bit (\texttt{INT8}), CPU có thể chuẩn bị địa chỉ cho tác vụ kế tiếp. Khối thanh ghi phải giữ nguyên địa chỉ của tác vụ đang chạy và cho phép CPU đọc trạng thái qua giao diện AXI4-Lite.
+
+Hệ thống gồm sáu khối chức năng sau.
+\begin{itemize}
+  \item \textbf{Khối thanh ghi} nhận cấu hình từ CPU và báo trạng thái vận hành qua giao diện \textit{AXI4-Lite Slave} ánh xạ tại địa chỉ \texttt{0x6000\_0000}.
+  \item \textbf{Main FSM} giải mã bảng \textit{Job Descriptor}, chia ma trận lớn thành các lát kích thước tối đa $32 \times 32$ và điều phối chu trình nạp -- tính -- xuất.
+  \item \textbf{Khối DMA} truyền dữ liệu giữa bộ nhớ hệ thống (\texttt{0x8000\_0000}) và bộ nhớ đệm cục bộ qua giao diện \textit{AXI4-Full Master}. Chiều đọc (\textit{Read}) nạp dữ liệu vào bộ nhớ đệm, chiều ghi (\textit{Write}) trả kết quả ra DRAM.
+  \item \textbf{Ping-Pong Scratchpad Memory (SPM)} gồm vùng đệm hai bank cho ma trận trọng số \texttt{A}, ma trận đầu vào \texttt{B} và kết quả \texttt{C}, cùng vùng lưu hệ số \textit{Bias}.
+  \item \textbf{Systolic Array} thực hiện phép nhân -- cộng dồn (\textit{Multiply-Accumulate}, MAC) song song trên các phần tử \texttt{INT8} và tích lũy trên thanh ghi \texttt{INT32} để tránh tràn số.
+  \item \textbf{Khối hậu xử lý VPU} nhận từng hàng giá trị tích lũy \texttt{INT32} từ mảng tính, cộng \textit{Bias}, áp dụng hàm kích hoạt \textit{ReLU}, rồi lượng tử hóa lại về \texttt{INT8} có bão hòa trước khi ghi vào bộ nhớ đệm kết quả.
+\end{itemize}
+
+Thiết kế đặt mục tiêu tần số clock $100\text{ MHz}$ với pipeline ba tầng dựa trên bộ đệm đôi \textit{Ping-Pong}. Trong khi \textit{Systolic Array} và khối hậu xử lý tính trên bank hiện tại, khối DMA nạp trước dữ liệu cho lát tiếp theo và đẩy kết quả của lát trước ra bộ nhớ ngoài. Khi các pha này chồng lấp, mảng tính có thể tiếp tục xử lý trong lúc DMA truy cập DRAM.
+
+Báo cáo trình bày kiến trúc vi mô, các kỹ thuật hiện thực RTL bằng SystemVerilog và phương pháp kiểm chứng chức năng của khối thanh ghi giao tiếp với CPU (\texttt{gemm\_register\_file}) tại Chương~\ref{chap:rf}. Mô phỏng, kiểm tra SVA (\textit{SystemVerilog Assertions}) và phân tích \textit{waveform} được thực hiện trên \textit{Verilator}~5.020 (GCC~13.3, Ubuntu~24.04) và \textit{GTKWave}~3.3.116.
