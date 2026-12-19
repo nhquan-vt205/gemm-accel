@@ -1,0 +1,713 @@
+\section{Thiết kế và kiểm chứng khối Systolic Array}
+\label{chap:sa}
+
+\subsection{Mô tả sơ bộ chức năng và vai trò trong SoC}
+\label{sec:sa_role}
+
+Systolic Array (\sig{gemm_systolic_array}, thực thể \sig{u_array}) thực hiện pha tính (COMPUTE) của mỗi lát ma trận. Khi DMA đã nạp xong ma trận A ($M \times K$) và B ($K \times N$) vào buffer A và B của SPM, Main FSM phát một xung \sig{i_pe_start}. Từ đó array tự làm toàn bộ các việc sau mà không cần thêm lệnh nào:
+\begin{itemize}
+  \item đọc A, B từ SPM;
+  \item tính $C = A \times B$ với $1 \le M \le 32$ và $N, K \in \{4, 8, \dots, 32\}$;
+  \item xuất kết quả sang VPU theo từng đoạn hàng 8 phần tử \sig{INT32}, mỗi chu kỳ một đoạn;
+  \item phát xung \sig{o_pe_done} khi đoạn hàng cuối đã được VPU ghi vào buffer C.
+\end{itemize}
+Array không đọc buffer C, không truy cập DRAM hay buffer BIAS, và không có đầu ra lỗi: giá trị M, N, K đã được Main FSM kiểm tra trước khi phát \sig{i_pe_start}.
+
+Khối được thiết kế theo ba nguyên tắc:
+\begin{itemize}
+  \item \textbf{Output-stationary $8 \times 8$:} 64 phần tử xử lý (PE), mỗi PE giữ thanh ghi tích lũy của một phần tử $C[i_0 + r][j_0 + c]$ trong suốt K bước. Mỗi chu kỳ thực hiện tối đa 64 phép nhân -- cộng.
+  \item \textbf{Lịch cố định:} không có tín hiệu \sig{ready} ở cả cổng đọc SRAM lẫn cổng xuất sang VPU. Thời điểm của mọi sự kiện chỉ phụ thuộc M, N, K và tính được trước. Ví dụ, với $M = N = K = 32$, \sig{o_pe_done} đến ở chu kỳ 534 sau \sig{i_pe_start}.
+  \item \textbf{Xử lý biên bằng phần cứng:} M và N không cần là bội của 8. Hàng thừa không được xả; cột thừa bị chặn ghi bằng mặt nạ \sig{o_row_mask}.
+\end{itemize}
+
+Bảng~\ref{tab:sa_ports} liệt kê các cổng của khối.
+
+\begin{table}[htbp]
+\centering
+\caption{Danh sách cổng giao tiếp của \sig{gemm_systolic_array} (\sig{P = 8}, \sig{L_VPU = 4})}
+\label{tab:sa_ports}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.24} C{0.10} C{0.11} L{0.55}@{}}
+\toprule
+\textbf{Tên tín hiệu} & \textbf{Độ rộng} & \textbf{Hướng} & \textbf{Chức năng} \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 1: Clock và reset}} \\
+\sig{clk}, \sig{rst_n} & 1, 1 & Vào & Clock $100\text{ MHz}$; reset mức thấp, tác động bất đồng bộ. \\
+\sig{i_soft_clr} & 1 & Vào & Xóa mềm đồng bộ một chu kỳ: hủy lượt tính đang chạy, array rảnh từ chu kỳ sau. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 2: Điều khiển từ Main FSM}} \\
+\sig{i_pe_start} & 1 & Vào & Xung bắt đầu lượt tính. Bị bỏ qua nếu \sig{o_busy = 1}. \\
+\sig{i_matrix_dim} & 32 & Vào & \sig{[7:0]} = M, \sig{[15:8]} = N, \sig{[23:16]} = K, \sig{[31:24]} = 0. Giữ ổn định từ \sig{i_pe_start} tới \sig{o_pe_done}. \\
+\sig{o_busy} & 1 & Ra & Bằng 1 từ chu kỳ sau \sig{i_pe_start} tới hết chu kỳ có \sig{o_pe_done}. \\
+\sig{o_pe_done} & 1 & Ra & Xung một chu kỳ: mọi kết quả đã nằm trong buffer C. Không phát cho lượt bị xóa. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 3: Đọc buffer A và B (SRAM trễ 1 chu kỳ, không có ready)}} \\
+\sig{o_a_rd_en}, \sig{o_b_rd_en} & 1, 1 & Ra & Yêu cầu đọc; hai tín hiệu luôn bằng nhau. \\
+\sig{o_a_rd_row}, \sig{o_a_rd_k} & 5, 5 & Ra & Hàng đầu $i_0$ (bội của 8) và chỉ số $k$ của vector A. \\
+\sig{o_b_rd_k}, \sig{o_b_rd_col} & 5, 5 & Ra & Chỉ số $k$ (bằng \sig{o_a_rd_k}) và cột đầu $j_0$ (bội của 8) của vector B. \\
+\sig{i_a_rd_data} & 64 & Vào & Lane $r$ = $A[i_0 + r][k]$, về một chu kỳ sau yêu cầu. \\
+\sig{i_b_rd_data} & 64 & Vào & Lane $c$ = $B[k][j_0 + c]$, về một chu kỳ sau yêu cầu. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 4: Đoạn hàng kết quả sang VPU (không có ready)}} \\
+\sig{o_row_valid} & 1 & Ra & Có một đoạn hàng hợp lệ; VPU phải nhận ngay trong chu kỳ này. \\
+\sig{o_row_idx}, \sig{o_row_col} & 5, 5 & Ra & Hàng $i < M$ và cột đầu $j_0 < N$ (bội của 8) của đoạn hàng. \\
+\sig{o_row_data} & 256 & Ra & Lane $c$ tại \sig{[32c +: 32]} = $C[i][j_0 + c]$ dạng \sig{INT32} có dấu. \\
+\sig{o_row_mask} & 8 & Ra & Bit $c$ = 1 khi $j_0 + c < N$; lane có bit 0 không được ghi. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\subsection{Các kỹ thuật thiết kế và cơ chế hoạt động của từng module}
+\label{sec:sa_arch}
+
+\subsubsection{Tổ chức khối và lịch hoạt động}
+
+Mã nguồn nằm trong \path{src/rtl/systolic_array/}, gồm năm module con và logic điều khiển ở module đỉnh (Hình~\ref{fig:sa_arch}):
+\begin{itemize}
+  \item \sig{gemm_tile_seq} (\sig{u_seq}): đếm tile và bước $k$, phát yêu cầu đọc và cờ điều khiển, gửi thông tin của tile (metadata) cho khối xả.
+  \item \sig{gemm_skew} (\sig{u_skew}): căn cờ với độ trễ SRAM, làm trễ lane A thứ $r$ đi $r$ chu kỳ và lane B thứ $c$ đi $c$ chu kỳ.
+  \item \sig{gemm_pe_grid} (\sig{u_grid}): lưới $8 \times 8$ thực thể \sig{gemm_pe}. A chảy sang phải, B chảy xuống dưới, mỗi PE một chu kỳ.
+  \item \sig{gemm_drain} (\sig{u_drain}): chọn hàng PE vừa tính xong, ghép với metadata và xuất đoạn hàng sang VPU.
+  \item Logic trong \sig{gemm_systolic_array}: nhận lệnh bắt đầu, tạo \sig{o_busy} và đường trễ 5 chu kỳ cho \sig{o_pe_done}.
+\end{itemize}
+Giữa các module không có bắt tay: mỗi module chạy theo nhịp cố định do \sig{gemm_tile_seq} đặt ra.
+
+\begin{figure}[htbp]
+\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[font=\small]
+  % frame of the top module
+  \draw[red!65!black, line width=1.0pt, fill=gray!3, rounded corners=4pt] (2.55,-0.35) rectangle (14.55,6.55);
+  \node[anchor=west, font=\bfseries\footnotesize, color=red!65!black] at (2.75,6.25) {\sig{gemm_systolic_array} (\sig{u_array})};
+
+  % external blocks
+  \node[blkc, minimum width=2.1cm, minimum height=1.3cm] (fsm) at (0.9,5.0) {\textbf{Main FSM}};
+  \node[blkd, minimum width=2.1cm, minimum height=2.2cm] (sram) at (0.9,1.6) {\textbf{SPM}\\\textbf{buffer A, B}\\[3pt]{\scriptsize trễ đọc 1 chu kỳ}};
+  \node[blkc, minimum width=1.9cm, minimum height=2.2cm] (vpu) at (16.25,1.6) {\textbf{VPU}\\[3pt]{\scriptsize \sig{gemm_vpu}}};
+
+  % submodules
+  \node[blk, minimum width=2.6cm, minimum height=1.3cm] (seq) at (4.65,5.0) {\textbf{\sig{u_seq}}\\{\scriptsize \sig{gemm_tile_seq}}\\{\scriptsize IDLE / ISSUE}};
+  \node[blk, minimum width=2.2cm, minimum height=2.2cm] (skew) at (4.65,1.6) {\textbf{\sig{u_skew}}\\{\scriptsize \sig{gemm_skew}}\\[3pt]{\scriptsize A: 28 tầng}\\{\scriptsize B: 28 tầng}};
+  \node[blk, minimum width=2.6cm, minimum height=2.8cm] (grid) at (8.3,1.6) {\textbf{\sig{u_grid}}\\{\scriptsize \sig{gemm_pe_grid}}\\[3pt]{\scriptsize $8\times 8$ \sig{gemm_pe}}\\{\scriptsize INT8 $\times$ INT8}\\{\scriptsize $\rightarrow$ INT32}};
+  \node[blk, minimum width=2.3cm, minimum height=2.2cm] (drain) at (12.3,1.6) {\textbf{\sig{u_drain}}\\{\scriptsize \sig{gemm_drain}}\\[3pt]{\scriptsize FIFO meta 2 mục}\\{\scriptsize mux 8:1 $\times$ 256 bit}};
+  \node[blkn, minimum width=2.3cm, minimum height=1.3cm] (ctl) at (12.3,5.0) {\textbf{Logic đỉnh}\\{\scriptsize \sig{o_busy}}\\{\scriptsize \sig{done_dly[4:0]}}};
+
+  % control
+  \draw[ctl] (fsm.east) -- node[above, lbl, text=red!65!black] {\sig{i_pe_start}} node[below, lbl, text=red!65!black] {\sig{i_matrix_dim}} (seq.west);
+  \draw[ctl] (ctl.north) -- (12.3,7.05) -- node[above, lbl, text=red!65!black] {\sig{o_busy}, \sig{o_pe_done}} (0.9,7.05) -- (fsm.north);
+  \draw[ctl] ([xshift=-6mm]seq.south) -- ++(0,-0.75) -| node[pos=0.25, above, lbl, text=red!65!black] {\sig{o_*_rd_en/row/col/k}} ([xshift=3mm]sram.north);
+  \draw[ctl] ([xshift=4mm]seq.south) -- node[right, lbl, text=red!65!black] {\sig{row_vld}, \sig{first}, \sig{last}} ([xshift=4mm]skew.north);
+  \draw[ctl] (seq.east) -- node[above, lbl, text=red!65!black] {\sig{meta_push}, \sig{i0}, \sig{j0}, \sig{mask}, \sig{rows}, \sig{last_tile}} (9.3,5.0) -- (9.3,3.55) -- (12.3,3.55) -- (drain.north);
+  \draw[ctl] ([xshift=7mm]drain.north) -- node[right, lbl, text=red!65!black] {\sig{final_row}} ([xshift=7mm]ctl.south);
+
+  % data
+  \draw[dat] (sram.east) -- node[above, lbl, text=blue!65!black] {\sig{i_a_rd_data}} node[below, lbl, text=blue!65!black] {\sig{i_b_rd_data}} (skew.west);
+  \draw[dat] (skew.east) -- node[above, lbl, text=blue!65!black] {\sig{west_*}} node[below, lbl, text=blue!65!black] {\sig{north_b}} (grid.west);
+  \draw[dat] (grid.east) -- node[above, lbl, text=blue!65!black] {\sig{res_bus}} node[below, lbl, text=blue!65!black] {2048 bit} (drain.west);
+  \draw[ctl] ([yshift=-8mm]grid.east) -- node[below, lbl, text=red!65!black] {\sig{east_vld/last}} ([yshift=-8mm]drain.west);
+  \draw[dat] (drain.east) -- node[above, lbl, text=blue!65!black] {\sig{o_row_*}} node[below, lbl, text=blue!65!black] {256 bit} (vpu.west);
+\end{tikzpicture}
+\end{adjustbox}
+\caption{Sơ đồ khối của \sig{gemm_systolic_array} (đường đỏ: điều khiển, đường xanh: dữ liệu)}
+\label{fig:sa_arch}
+\end{figure}
+
+Ma trận C được chia thành $T_M \times T_N$ tile, mỗi tile $8 \times 8$, với $T_M = \lceil M/8 \rceil$ và $T_N = \lceil N/8 \rceil$; tổng số tile là $N_T = T_M T_N$. Tile thứ $n = t_i T_N + t_j$ phủ các hàng $i_0 = 8 t_i \dots i_0 + 7$ và các cột $j_0 = 8 t_j \dots j_0 + 7$; chỉ số $t_j$ chạy ở vòng trong. Mỗi tile chiếm đúng $I = \max(K, 8)$ chu kỳ liên tiếp ở cổng đọc:
+\begin{itemize}
+  \item $K$ chu kỳ đầu đọc $k = 0 \dots K-1$;
+  \item khi $K < 8$, các chu kỳ còn lại là bọt, không đọc.
+\end{itemize}
+Gọi chu kỳ có \sig{i_pe_start} là chu kỳ 0. Bảng~\ref{tab:sa_timing} cho thời điểm của từng sự kiện; testbench kiểm tra RTL theo đúng các công thức này.
+
+\begin{table}[htbp]
+\centering
+\caption{Thời điểm các sự kiện của tile $n$ (chu kỳ 0 là chu kỳ có \sig{i_pe_start})}
+\label{tab:sa_timing}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.40} L{0.38} L{0.22}@{}}
+\toprule
+\textbf{Sự kiện} & \textbf{Chu kỳ} & \textbf{Ví dụ $M = N = 8$, $K = 4$} \\
+\midrule
+Bắt đầu tile $n$ & $S_n = 1 + n I$, $I = \max(K, 8)$ & $S_0 = 1$ \\
+Yêu cầu đọc phần tử $k$ & $S_n + k$ & 1 … 4 \\
+Dữ liệu SRAM về & $S_n + k + 1$ & 2 … 5 \\
+PE$(r, c)$ nhận phần tử $k$ & $S_n + 1 + k + r + c$ & PE(0,0): 2 … 5 \\
+\sig{res} của PE$(r, c)$ chứa kết quả tile $n$ & từ $S_n + 1 + K + r + c$ & PE(0,0): 6 \\
+Khối xả chọn hàng $r$ (\sig{trig[r] = 1}) & $S_n + K + 8 + r$ & 13 … 20 \\
+Đoạn hàng $r$ ở đầu ra (\sig{o_row_valid}) & $D_n(r) = S_n + K + 9 + r$ & 14 … 21 \\
+\sig{o_pe_done} & $D_{last} + 5$ & 26 \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Ghép các công thức trên, số chu kỳ từ \sig{i_pe_start} tới \sig{o_pe_done} là
+\[
+T_{\text{COMPUTE}} = (N_T - 1)\, I + K + 8 + r_{last} + L_{VPU} + 3 ,
+\]
+trong đó $r_{last} = \min(8, M - 8(T_M - 1)) - 1$ là chỉ số hàng hợp lệ cuối cùng của tile cuối và $L_{VPU} = 4$ là độ trễ của VPU. Bảng~\ref{tab:sa_cycles} so sánh giá trị tính theo công thức với số chu kỳ đo được trong mô phỏng (kịch bản \sig{TC_SA_001} và \sig{TC_SA_002}).
+
+\begin{table}[htbp]
+\centering
+\caption{Số chu kỳ COMPUTE theo công thức và theo mô phỏng}
+\label{tab:sa_cycles}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.18} L{0.12} L{0.44} C{0.13} C{0.13}@{}}
+\toprule
+\textbf{$(M, N, K)$} & \textbf{$N_T$, $I$} & \textbf{Tính theo công thức} & \textbf{Công thức} & \textbf{Mô phỏng} \\
+\midrule
+$(32, 32, 32)$ & 16, 32 & $15 \cdot 32 + 32 + 8 + 7 + 4 + 3$ & 534 & 534 \\
+$(20, 12, 8)$ & 6, 8 & $5 \cdot 8 + 8 + 8 + 3 + 4 + 3$ & 66 & 66 \\
+$(8, 8, 4)$ & 1, 8 & $0 + 4 + 8 + 7 + 4 + 3$ & 26 & 26 \\
+$(2, 4, 4)$ & 1, 8 & $0 + 4 + 8 + 1 + 4 + 3$ & 20 & 20 \\
+$(1, 4, 4)$ & 1, 8 & $0 + 4 + 8 + 0 + 4 + 3$ & 19 & 19 \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Với $M = N = K = 32$, 534 chu kỳ tương ứng $5{,}34\,\mu\text{s}$ ở $100\text{ MHz}$. Trong đó $16 \times 32 = 512$ chu kỳ có phép đọc, nên mảng PE được nạp dữ liệu trong khoảng 96\% thời gian của pha tính.
+
+\subsubsection{Bộ tuần tự tile (\sig{gemm_tile_seq.sv})}
+
+\sig{gemm_tile_seq} có hai trạng thái, IDLE và ISSUE, và ba bộ đếm: \sig{cnt} (khe trong tile, $0 \dots I-1$), \sig{tj} và \sig{ti}. Khi nhận lệnh bắt đầu ở trạng thái IDLE, module chốt M, N, K vào thanh ghi cấu hình rồi chuyển sang ISSUE. Mỗi chu kỳ ở ISSUE là một khe. Sau khe cuối của tile cuối, module trở về IDLE.
+
+Các giới hạn của bộ đếm được tính bằng phép trừ và cắt bit, không dùng phép chia. Vì $M \le 32$, ta có $T_M - 1 = \lfloor (M-1)/8 \rfloor$, chính là bit \sig{[4:3]} của $M - 1$. Khe cuối của tile là $\max(K-1, 7)$. Đoạn mã~\ref{lst:sa_seq} trích phần sinh yêu cầu đọc và metadata:
+
+\begin{lstlisting}[caption={Yêu cầu đọc, cờ và metadata trong \sig{gemm_tile_seq.sv}},label={lst:sa_seq}]
+tm_last   = m_m1[4:3];                          // TM - 1
+tn_last   = n_m1[4:3];                          // TN - 1
+slot_last = (k_last < 5'd7) ? 5'd7 : k_last;    // max(K, 8) - 1
+...
+assign rd_en = issue & (cnt <= k_last);         // slots cnt >= K are bubbles
+assign o_rd_k  = cnt;
+o_row_vld[r]   = issue & (({1'b0, i0} + 6'(r)) < m);   // i0 + r < M
+o_meta_mask[c] = ({1'b0, j0} + 6'(c)) < n;             // j0 + c < N
+assign o_meta_push = rd_en & last;              // with the read of k = K-1
+assign o_meta_rows = (rows_rem >= 6'd8) ? 4'd8 : rows_rem[3:0];
+\end{lstlisting}
+
+Mỗi tile sinh ra một bộ metadata gồm năm trường: $i_0$, $j_0$, mặt nạ cột, số hàng hợp lệ $\min(8, M - i_0)$ và cờ tile cuối. Bộ metadata được đẩy sang khối xả cùng chu kỳ với lần đọc $k = K-1$.
+
+Mặt nạ hàng \sig{o_row_vld} chặn cờ hợp lệ của các hàng PE vượt quá M. Vì vậy các hàng đó không bao giờ cập nhật thanh ghi tích lũy và không bao giờ được xả. Mặt nạ cột chỉ cần đi kèm đoạn hàng ở đầu ra: PE ở cột thừa vẫn tính trên dữ liệu bất kỳ, nhưng kết quả đó bị chặn ghi tại buffer C.
+
+\subsubsection{Làm lệch dữ liệu (\sig{gemm_skew.sv})}
+
+Trong mảng output-stationary, phần tử $A[i_0 + r][k]$ và $B[k][j_0 + c]$ phải tới PE$(r, c)$ trong cùng một chu kỳ. A đi qua $c$ PE theo chiều ngang, B đi qua $r$ PE theo chiều dọc. Vì vậy lane A thứ $r$ cần trễ thêm $r$ chu kỳ và lane B thứ $c$ cần trễ thêm $c$ chu kỳ trước khi vào lưới. Khi đó cả hai toán hạng của bước $k$ tới PE$(r, c)$ ở chu kỳ $S_n + 1 + k + r + c$.
+
+\sig{gemm_skew} có hai lớp thanh ghi:
+\begin{itemize}
+  \item \textbf{Tầng căn chỉnh:} 24 bit, gồm ba cờ (\sig{vld}, \sig{first}, \sig{last}) cho mỗi hàng. Cờ do \sig{gemm_tile_seq} phát cùng chu kỳ với yêu cầu đọc, còn dữ liệu SRAM về sau một chu kỳ. Tầng này trễ cờ một chu kỳ để cờ và dữ liệu cùng tới PE.
+  \item \textbf{Chuỗi tam giác:} lane A thứ $r$ (8 bit dữ liệu và 3 bit cờ) đi qua $r$ thanh ghi; lane B thứ $c$ (8 bit) đi qua $c$ thanh ghi. Tổng cộng có $0 + 1 + \dots + 7 = 28$ tầng mỗi phía, tức 308 bit cho A và 224 bit cho B.
+\end{itemize}
+Chuỗi được dựng bằng \sig{generate}; lane 0 nối thẳng, không qua thanh ghi. Chỉ các thanh ghi cờ có reset; thanh ghi dữ liệu không có reset (Đoạn mã~\ref{lst:sa_skew}).
+
+\begin{lstlisting}[caption={Lane A thứ $r$ và cờ của hàng $r$ trong \sig{gemm_skew.sv}},label={lst:sa_skew}]
+always_ff @(posedge clk) begin                  // data: no reset
+  a_q[0] <= i_a_data[8*r +: 8];
+  for (int s = 1; s < r; s++) a_q[s] <= a_q[s-1];
+end
+always_ff @(posedge clk or negedge rst_n) begin // flags: reset and clear
+  if (!rst_n)     ... <= 1'b0;
+  else if (i_clr) ... <= 1'b0;
+  else begin
+    vld_q[0] <= vld_al[r];
+    for (int s = 1; s < r; s++) vld_q[s] <= vld_q[s-1];
+  end
+end
+assign o_west_a[8*r +: 8] = a_q[r-1];
+assign o_west_vld[r]      = vld_q[r-1];
+\end{lstlisting}
+
+\subsubsection{Phần tử xử lý và lưới PE (\sig{gemm_pe.sv}, \sig{gemm_pe_grid.sv})}
+
+Mỗi PE thực hiện một phép nhân -- cộng trong một chu kỳ:
+\[
+\begin{gathered}
+sum = \big(\textit{first}\ ?\ 0 : acc\big) + \text{sext}_{32}(a \times b), \\
+acc \leftarrow sum \text{ khi } \textit{vld}, \qquad
+res \leftarrow sum \text{ khi } \textit{vld} \wedge \textit{last}.
+\end{gathered}
+\]
+Tích \sig{INT8} $\times$ \sig{INT8} có dấu được mở rộng dấu lên 32 bit; phép cộng tràn vòng modulo $2^{32}$. Trên miền hợp lệ $|a \cdot b| \le 2^{14}$ và $K \le 32$, nên $|C| \le 2^{19}$ và phép cộng thực tế không tràn.
+
+PE có hai thanh ghi kết quả:
+\begin{itemize}
+  \item \sig{acc} tích lũy tile đang tính. Cờ \sig{first} nạp tích mới thay vì cộng vào giá trị cũ, nên giữa hai tile không cần chu kỳ xóa.
+  \item \sig{res} chốt tổng cuối khi có cờ \sig{last}.
+\end{itemize}
+Thanh ghi \sig{res} giữ kết quả cho khối xả trong khi \sig{acc} đã bắt đầu tile kế tiếp.
+
+Mỗi PE có 83 bit thanh ghi: \sig{acc} 32, \sig{res} 32, A 8, B 8 và 3 cờ. Chỉ ba bit cờ có reset (Đoạn mã~\ref{lst:sa_pe}).
+
+\begin{lstlisting}[caption={Datapath của \sig{gemm_pe.sv}},label={lst:sa_pe}]
+assign prod = $signed(i_a) * $signed(i_b);
+assign sum  = i_first ? prod : (acc + prod);
+always_comb begin
+  next_acc = i_vld ? sum : acc;
+  res_acpt = i_last & i_vld;
+end
+always_ff @(posedge clk) begin                  // data: no reset
+  acc   <= next_acc;
+  a_dly <= i_a;
+  b_dly <= i_b;
+  if (res_acpt) res <= sum;
+end
+\end{lstlisting}
+
+\sig{gemm_pe_grid} nối 64 PE bằng hai vòng \sig{generate}. PE$(r, 0)$ nhận A và cờ từ lane $r$ của \sig{gemm_skew}; PE$(r, c > 0)$ nhận từ PE$(r, c-1)$. PE$(0, c)$ nhận B từ lane $c$; PE$(r > 0, c)$ nhận từ PE$(r-1, c)$. Đầu ra của lưới gồm:
+\begin{itemize}
+  \item bus \sig{res_bus} 2048 bit, PE$(r, c)$ đặt tại \sig{[(8r + c) * 32 +: 32]};
+  \item hai vector \sig{east_vld} và \sig{east_last}, lấy từ cờ của cột PE cuối.
+\end{itemize}
+
+\subsubsection{Khối xả kết quả (\sig{gemm_drain.sv})}
+
+Hàng PE $r$ có kết quả đầy đủ của một tile khi cờ \sig{last} đi qua PE$(r, 7)$. Khối xả dùng tín hiệu $\textit{trig}[r] = \textit{east\_vld}[r] \wedge \textit{east\_last}[r]$ để chọn hàng đó. Các hàng của một tile kết thúc lần lượt ở các chu kỳ liên tiếp, nên mỗi chu kỳ có nhiều nhất một bit \sig{trig} bằng 1. Nhờ vậy:
+\begin{itemize}
+  \item bộ chọn hàng chỉ là một mux AND -- OR điều khiển trực tiếp bởi \sig{trig}, không cần bộ mã hóa ưu tiên;
+  \item chỉ số hàng \sig{trig_idx} được lấy bằng phép OR các chỉ số có bit \sig{trig} bằng 1.
+\end{itemize}
+
+\begin{lstlisting}[caption={Chọn hàng, FIFO metadata và thanh ghi đầu ra trong \sig{gemm_drain.sv}},label={lst:sa_drain}]
+assign trig     = i_east_vld & i_east_last;     // one-hot or zero
+assign any_trig = |trig;
+assign pop      = trig[0];                      // first row of each tile
+assign sel      = trig[0] ? fifo_mem[rd_ptr] : cur;
+always_comb begin
+  row_res = '0;
+  for (int r = 0; r < 8; r++)
+    row_res = row_res | ({256{trig[r]}} & i_res_bus[256*r +: 256]);
+end
+...
+o_row_valid <= any_trig;
+o_final     <= any_trig & sel.last_tile & ({1'b0, trig_idx} == sel.rows - 4'd1);
+o_row_idx   <= sel.i0 + {2'b0, trig_idx};       // when any_trig
+\end{lstlisting}
+
+Metadata của tile được giữ trong một FIFO hai mục và một thanh ghi \sig{cur}:
+\begin{itemize}
+  \item Mục đầu FIFO được lấy ra khi \sig{trig[0] = 1}. Mọi tile đều có ít nhất một hàng hợp lệ, nên hàng 0 luôn được xả và \sig{trig[0]} đánh dấu hàng đầu tiên của mỗi tile.
+  \item Mục vừa lấy ra được chép vào \sig{cur} và dùng cho các hàng 1 … 7 của tile đó.
+  \item Riêng hàng 0 dùng trực tiếp mục đầu FIFO, vì \sig{cur} chỉ được cập nhật ở cuối chu kỳ đó.
+\end{itemize}
+
+Ba bất đẳng thức sau giải thích vì sao $I \ge 8$ và FIFO hai mục là đủ:
+\begin{itemize}
+  \item \textbf{Kết quả không bị ghi đè trước khi xả.} Tile $n+1$ ghi đè \sig{res} của PE$(r, 0)$ ở cạnh clock cuối chu kỳ $S_n + I + K + r$. Khối xả đọc hàng $r$ của tile $n$ trong chu kỳ $S_n + K + 8 + r$. Điều kiện an toàn là $I \ge 8$. Khi dấu bằng xảy ra, thanh ghi được đọc trong chu kỳ đó trước khi bị ghi ở cạnh clock cuối chu kỳ.
+  \item \textbf{Đoạn hàng của hai tile không trùng chu kỳ.} Hàng 0 của tile $n+1$ ra ở chu kỳ $S_n + I + K + 9 \ge S_n + K + 17$, sau hàng 7 của tile $n$ (chu kỳ $S_n + K + 16$). Vì vậy cổng xả chỉ cần một đoạn hàng mỗi chu kỳ.
+  \item \textbf{FIFO không tràn.} Metadata của tile $n$ được đẩy vào ở chu kỳ $S_n + K - 1$ và lấy ra ở chu kỳ $S_n + K + 8$. Với $K \le 8$ ($I = 8$), metadata của tile $n+1$ được đẩy vào ở chu kỳ $S_n + K + 7$, trước khi metadata của tile $n$ được lấy ra, nên FIFO chứa 2 mục trong một chu kỳ. Metadata của tile $n+2$ đến ở chu kỳ $S_n + 2I + K - 1 > S_n + K + 8$, nên FIFO không bao giờ cần mục thứ ba.
+\end{itemize}
+
+\sig{o_final} bằng 1 cùng chu kỳ với đoạn hàng cuối của tile cuối. Module đỉnh trễ tín hiệu này 5 chu kỳ để tạo \sig{o_pe_done}. Thanh ghi đầu ra \sig{o_row_data} không có reset và chỉ nạp khi có \sig{trig}. Các trường \sig{o_row_idx}, \sig{o_row_col}, \sig{o_row_mask} có reset nhưng không bị \sig{i_soft_clr} xóa: chúng chỉ có nghĩa khi \sig{o_row_valid = 1}, mà \sig{o_row_valid} thì được xóa.
+
+\subsubsection[Logic đỉnh, cây reset và assertion trong RTL]{Logic đỉnh, cây reset và assertion trong RTL (\sig{gemm_systolic_array.sv})}
+
+Logic ở module đỉnh gồm ba phần:
+\begin{itemize}
+  \item \textbf{Nhận lệnh:} \sig{start_acc = i_pe_start \& ~o_busy}. Lệnh bắt đầu đến khi array đang bận, kể cả trong chu kỳ có \sig{o_pe_done}, bị bỏ qua.
+  \item \textbf{\sig{o_busy}:} được đặt khi \sig{start_acc = 1} và xóa khi \sig{o_pe_done = 1}; \sig{i_soft_clr} có ưu tiên cao nhất.
+  \item \textbf{\sig{o_pe_done}:} là \sig{final_row} đi qua thanh ghi dịch \sig{done_dly} gồm $L_{VPU} + 1 = 5$ tầng. Đoạn hàng cuối được VPU ghi vào buffer C ở cạnh clock cuối chu kỳ $D_{last} + 4$, nên khi \sig{o_pe_done} xuất hiện ở chu kỳ $D_{last} + 5$, buffer C đã chứa đủ kết quả.
+\end{itemize}
+
+Hai khối \sig{generate} gọi \sig{\$error} khi \sig{P} $\ne 8$ hoặc \sig{L_VPU} $\ne$ \sig{gemm_pkg::VPU_LATENCY}, nên một cấu hình sai bị chặn ngay lúc elaboration thay vì cho kết quả lệch nhịp khi ghép với VPU.
+
+Thanh ghi của khối được chia thành hai nhóm:
+\begin{itemize}
+  \item \textbf{Có \sig{rst_n} bất đồng bộ và \sig{i_soft_clr} đồng bộ:} các thanh ghi điều khiển và cờ hợp lệ. Gồm trạng thái và bộ đếm của \sig{gemm_tile_seq}, cờ trong \sig{gemm_skew} và trong 64 PE, con trỏ FIFO, \sig{cur}, \sig{o_row_valid}, \sig{o_final}, \sig{done_dly} và \sig{o_busy}.
+  \item \textbf{Không có reset:} các thanh ghi dữ liệu. Gồm cấu hình M/N/K, dữ liệu trong chuỗi làm lệch, \sig{acc}, \sig{res}, A và B trong mỗi PE, và \sig{o_row_data}. Mọi đường đọc các thanh ghi này đều đi kèm một cờ hợp lệ đã được reset.
+\end{itemize}
+Phần lớn thanh ghi của khối nằm ở nhóm thứ hai: 4096 bit \sig{acc}/\sig{res} và 1024 bit A/B trong lưới PE. Nhờ vậy mạng reset chỉ phải nối tới một phần nhỏ số flip-flop.
+
+Bảng~\ref{tab:sa_res} tổng hợp tài nguyên đếm trực tiếp từ RTL. Các tầng thanh ghi nối tiếp ở cả hai đầu lưới có cấu trúc đều đặn, nên đường tổ hợp dài nhất chỉ gồm một phép nhân $8 \times 8$ và một phép cộng 32 bit trong mỗi PE.
+
+\begin{table}[htbp]
+\centering
+\caption{Tài nguyên của \sig{gemm_systolic_array} đếm từ RTL}
+\label{tab:sa_res}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.55} L{0.45}@{}}
+\toprule
+\textbf{Hạng mục} & \textbf{Số lượng} \\
+\midrule
+Bộ nhân $8 \times 8$ có dấu, bộ cộng 32 bit & 64, 64 \\
+Thanh ghi trong lưới PE & $64 \times 83 = 5312$ bit \\
+Thanh ghi làm lệch & A: 308 bit, B: 224 bit, căn chỉnh: 24 bit \\
+FIFO metadata và \sig{cur} & $3 \times 23$ bit \\
+Mux xả & 8:1 trên 256 bit (AND -- OR một nóng) \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Phần mã chỉ dùng cho mô phỏng (\sig{`ifndef SYNTHESIS}) chứa bảy assertion viết theo đặc tả. Năm assertion nằm ở module đỉnh:
+\begin{itemize}
+  \item AS-01: chỉ được bắt đầu khi rảnh;
+  \item AS-02: hai tín hiệu đọc A và B bằng nhau;
+  \item AS-05: \sig{i_matrix_dim} ổn định khi bận;
+  \item AS-06: chỉ số hàng và cột nằm trong M, N;
+  \item AS-09: \sig{i_matrix_dim[31:24] = 0}.
+\end{itemize}
+Hai assertion nằm trong \sig{gemm_drain}: AS-03 (\sig{trig} một nóng hoặc bằng 0) và AS-04 (FIFO không bị đẩy khi đầy hay lấy khi rỗng).
+
+\subsection{Kịch bản kiểm thử, kết quả mô phỏng và phân tích waveform}
+\label{sec:sa_verify}
+
+\subsubsection{Kiến trúc testbench và SVA checker}
+
+Giá trị kỳ vọng được tính bằng Python:
+\begin{itemize}
+  \item Mô hình chu kỳ \path{model/gemm_systolic_array_model.py} mô phỏng lại lịch của array. Nó ghi ra, cho từng đoạn hàng, chu kỳ xuất, chỉ số hàng, cột đầu, mặt nạ và 8 giá trị.
+  \item Mỗi kết quả được so lại với mô hình GEMM tham chiếu \path{model/gemm_golden.py}.
+  \item Bộ sinh \path{model/gen/gen_systolic_array_tc.py} ghi dữ liệu của từng kịch bản ra thư mục \path{src/tc/unit/systolic_array/<TC>/}.
+\end{itemize}
+Mỗi thư mục gồm danh sách lượt tính (M, N, K, chu kỳ \sig{o_pe_done}, số đoạn hàng), nội dung buffer A, B dạng hex và danh sách đoạn hàng kỳ vọng. Testbench không tự tính kết quả mà chỉ so sánh với các file này.
+
+Testbench \path{src/tb/unit/systolic_array/} được tách theo cùng cấu trúc với testbench của DMA và VPU (Bảng~\ref{tab:sa_tb_files}).
+
+\begin{table}[htbp]
+\centering
+\caption{Cấu trúc testbench của Systolic Array}
+\label{tab:sa_tb_files}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.33} L{0.67}@{}}
+\toprule
+\textbf{File} & \textbf{Nội dung} \\
+\midrule
+\sig{tb_gemm_systolic_array.sv} & DUT, clock 10 ns, trình tự chính (reset $\rightarrow$ \sig{run_tc()} $\rightarrow$ tổng kết), watchdog. \\
+\sig{env/sa_tb_types.svh} & Bộ đếm chu kỳ, hàm ghi log và so sánh, kiểu dữ liệu đoạn hàng và lượt tính. \\
+\sig{env/sa_tb_data.svh} & Đọc dữ liệu kịch bản: danh sách lượt tính, buffer A/B, hàng đợi đoạn hàng kỳ vọng. \\
+\sig{bfm/sa_tb_sram_bfm.svh} & Mô hình SRAM A/B trễ 1 chu kỳ; trả \sig{X} cho lane ngoài $M \times N$ và khi không có yêu cầu đọc. \\
+\sig{api/sa_tb_driver.svh} & Hàm điều khiển cho kịch bản: \sig{start_job}, \sig{soft_clear_at}, \sig{reset_at}, \sig{spurious_start_at}. \\
+\sig{api/sa_tb_scoreboard.svh} & So sánh đúng chu kỳ: địa chỉ đọc, \sig{o_busy}, từng đoạn hàng, \sig{o_pe_done}; \sig{run_job}, \sig{run_all_jobs}. \\
+\sig{sva/sa_sva_checker.sv} & Module SVA chỉ nối vào cổng của DUT, kèm \sig{sa_sva_trackers.svh} (mô hình tham chiếu và bộ đếm coverage) và \sig{sa_sva_rules.svh} (assertion, cover property). \\
+\sig{default_tc/tc.sv} & Chạy lần lượt mọi lượt tính trong dữ liệu; dùng cho các kịch bản ngẫu nhiên. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Scoreboard kiểm tra từng chu kỳ:
+\begin{itemize}
+  \item lần đọc thứ $k$ của tile $n$ phải ở chu kỳ $S_n + k$ với đúng địa chỉ;
+  \item \sig{o_busy} phải bằng 1 đúng trong các chu kỳ $1 \dots$ \sig{done};
+  \item mỗi \sig{o_row_valid} phải khớp đoạn hàng kỳ vọng kế tiếp về chu kỳ, hàng, cột, mặt nạ và dữ liệu trên các lane có mặt nạ bằng 1;
+  \item \sig{o_pe_done} phải đến đúng chu kỳ tính trước;
+  \item sau \sig{i_soft_clr} hoặc reset, không còn phép đọc, đoạn hàng hay \sig{o_pe_done} nào của lượt bị hủy.
+\end{itemize}
+
+Mô hình SRAM trả về \sig{X} cho các lane ngoài $M \times N$. Trên QuestaSim (mô phỏng 4 trạng thái), nếu RTL dùng nhầm một lane không hợp lệ thì \sig{X} sẽ lan vào kết quả và bị scoreboard phát hiện. Verilator mô phỏng 2 trạng thái nên không có kiểm tra này.
+
+SVA checker (Bảng~\ref{tab:sa_sva}) lặp lại các assertion của đặc tả từ bên ngoài DUT và thêm các quy tắc giao diện. Lỗi của RTL assertion chỉ được in ra log. Lỗi của checker thì được đếm vào biến \sig{sva_errors}; biến này được cộng vào tổng lỗi, nên làm kịch bản FAIL trên cả hai trình mô phỏng. AS-01 không được lặp lại ở checker, vì kịch bản \sig{TC_SA_007} cố ý phát \sig{i_pe_start} khi array đang bận.
+
+\begin{table}[htbp]
+\centering
+\caption{Assertion và cover property của SVA checker}
+\label{tab:sa_sva}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.16} L{0.84}@{}}
+\toprule
+\textbf{Mã} & \textbf{Nội dung} \\
+\midrule
+AS-02 & \sig{o_a_rd_en == o_b_rd_en}. \\
+AS-05 & \sig{i_matrix_dim} ổn định khi \sig{o_busy = 1}. \\
+AS-06 & Khi \sig{o_row_valid = 1}: \sig{o_row_idx} $< M$, \sig{o_row_col} $< N$. \\
+AS-07 & \sig{o_pe_done} chỉ xuất hiện khi đang bận và đúng một lần cho mỗi lệnh bắt đầu được nhận. \\
+AS-08 & \sig{o_pe_done} bằng \sig{final_row} trễ 5 chu kỳ khi không có xóa mềm trong khoảng đó. \\
+AS-09 & \sig{i_matrix_dim[31:24] = 0} khi có \sig{i_pe_start}. \\
+BB-01 & Khi đọc: \sig{o_a_rd_k == o_b_rd_k}, hàng và cột đầu là bội của 8, cả ba chỉ số nằm trong M, N, K. \\
+BB-02 & Khi có đoạn hàng: \sig{o_row_col} là bội của 8 và \sig{o_row_mask[c]} $= (j_0 + c < N)$. \\
+BB-03 & Đọc, xuất đoạn hàng và \sig{o_pe_done} chỉ xảy ra khi \sig{o_busy = 1}. \\
+BB-04 & Chu kỳ sau \sig{i_soft_clr}: không bận, không đọc, không xuất đoạn hàng, không \sig{o_pe_done}. \\
+BB-05 & \sig{o_busy} bằng mô hình tham chiếu xây từ lệnh bắt đầu, \sig{o_pe_done} và xóa mềm. \\
+BB-06 & Không có \sig{X} trên tín hiệu điều khiển ra, trên trường đoạn hàng khi hợp lệ và trên địa chỉ khi đọc. \\
+Cover & Bắt đầu liền sau \sig{o_pe_done}; bắt đầu khi bận; bắt đầu cùng xóa mềm; đoạn hàng có mặt nạ thiếu; xóa mềm khi đang đọc và trong chu kỳ \sig{o_pe_done}. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\subsubsection{Tổng hợp kịch bản kiểm thử và functional coverage}
+
+Bộ kiểm thử gồm 11 kịch bản có hướng (\sig{TC_SA_001} -- \sig{TC_SA_011}) và 3 kịch bản ngẫu nhiên (\sig{random_s101} -- \sig{random_s103}). Mỗi kịch bản ngẫu nhiên chứa 10 lượt tính với:
+\begin{itemize}
+  \item $M$ ngẫu nhiên trong $1 \dots 32$;
+  \item $N, K$ ngẫu nhiên trong $\{4, 8, \dots, 32\}$;
+  \item khoảng nghỉ $0 \dots 7$ chu kỳ giữa hai lượt;
+  \item khoảng 15\% lượt bị xóa mềm ở một chu kỳ ngẫu nhiên.
+\end{itemize}
+Cả 14 kịch bản đạt PASS trên QuestaSim 2021.2 và trên Verilator 5.020, với cùng số lượt kiểm tra trên hai trình mô phỏng (Bảng~\ref{tab:sa_tc_summary}). Không kịch bản nào có lỗi SVA checker. Log chỉ có bốn thông báo AS-01 của RTL, đều nằm trong \sig{TC_SA_007} như dự kiến.
+
+\begingroup\footnotesize
+\begin{longtable}{@{}L{0.17} L{0.55} R{0.12} L{0.16}@{}}
+\caption{Tổng hợp kịch bản và kết quả kiểm thử \sig{gemm_systolic_array}}
+\label{tab:sa_tc_summary} \\
+\toprule
+\textbf{Kịch bản} & \textbf{Nội dung} & \textbf{Số lượt kiểm tra} & \textbf{Kết quả} \\
+\midrule
+\endfirsthead
+\caption[]{Tổng hợp kịch bản và kết quả kiểm thử \sig{gemm_systolic_array} (tiếp theo)} \\
+\toprule
+\textbf{Kịch bản} & \textbf{Nội dung} & \textbf{Số lượt kiểm tra} & \textbf{Kết quả} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\sig{TC_SA_001} & Lượt tính cơ bản $(8, 8, 4)$: đọc ở chu kỳ 1 … 4, đoạn hàng ở 14 … 21, \sig{o_pe_done} ở 26. & 44 & PASS \\
+\sig{TC_SA_002} & Năm kích thước của Bảng~\ref{tab:sa_cycles}: kiểm tra số chu kỳ COMPUTE. & 911 & PASS \\
+\sig{TC_SA_003} & M, N không là bội của 8: $M \in \{1, 7, 9, 15, 17, 25, 31, 32\}$, $N \in \{4, 12, 20, 28\}$. & 1970 & PASS \\
+\sig{TC_SA_004} & Dải K: 4 (có bọt), 8, 12, 16, 28, 32 ($I = K$). & 859 & PASS \\
+\sig{TC_SA_005} & Giá trị biên \sig{INT8} với $K = 32$: toàn $-128$, toàn $127$, $-128 \times 127$, bàn cờ. & 293 & PASS \\
+\sig{TC_SA_006} & Các lượt tính liên tiếp, mỗi \sig{i_pe_start} ngay chu kỳ sau \sig{o_pe_done}. & 898 & PASS \\
+\sig{TC_SA_007} & \sig{i_pe_start} khi đang bận: chu kỳ 1, giữa pha đọc, giữa pha xả và trong chu kỳ \sig{o_pe_done}. & 211 & PASS \\
+\sig{TC_SA_008} & \sig{i_soft_clr} ở chu kỳ 3, 20, 45, 51 và 54 của lượt $(16, 16, 8)$, sau đó chạy một lượt bình thường. & 686 & PASS \\
+\sig{TC_SA_009} & Reset bất đồng bộ giữa pha đọc (chu kỳ 20) và giữa pha xả (chu kỳ 47). & 201 & PASS \\
+\sig{TC_SA_010} & \sig{i_pe_start} và \sig{i_soft_clr} trong cùng chu kỳ: xóa mềm thắng. & 44 & PASS \\
+\sig{TC_SA_011} & Rảnh sau reset, \sig{i_matrix_dim} đổi nhiều lần khi không có lệnh bắt đầu. & 44 & PASS \\
+\sig{random_s101} & 10 lượt tính ngẫu nhiên. & 2431 & PASS \\
+\sig{random_s102} & 10 lượt tính ngẫu nhiên, có xóa mềm. & 2019 & PASS \\
+\sig{random_s103} & 10 lượt tính ngẫu nhiên, có xóa mềm. & 1587 & PASS \\
+\midrule
+Tổng & 14 kịch bản $\times$ 2 trình mô phỏng & 12198 & 28/28 PASS \\
+\end{longtable}
+\endgroup
+
+Các bộ đếm coverage trong SVA checker được in ở cuối mỗi kịch bản. Bảng~\ref{tab:sa_cov_summary} cộng các bộ đếm này trên cả 14 kịch bản.
+
+\begin{table}[htbp]
+\centering
+\caption{Tổng hợp coverage trên 14 kịch bản}
+\label{tab:sa_cov_summary}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.46} L{0.20} L{0.34}@{}}
+\toprule
+\textbf{Hạng mục} & \textbf{Số lần} & \textbf{Ghi chú} \\
+\midrule
+Lệnh bắt đầu được nhận / \sig{o_pe_done} & 71 / 62 & 9 lượt bị xóa mềm hoặc reset. \\
+Bắt đầu ngay sau \sig{o_pe_done} & 10 & Không có chu kỳ trống giữa hai lượt. \\
+Bắt đầu khi bận (bị bỏ qua) & 4 & Cả bốn vị trí của \sig{TC_SA_007}. \\
+Lượt có $K < 8$ / $K \ge 8$ & 16 / 55 & Có và không có khe bọt. \\
+Lượt có M / N không là bội của 8 & 42 / 23 & Tile thiếu hàng và tile thiếu cột. \\
+Đoạn hàng đủ mặt nạ / thiếu mặt nạ & 2053 / 344 & Tổng 2397 đoạn hàng được so từng bit. \\
+Xóa mềm khi rảnh / đọc / xả / chờ done / ở chu kỳ done & 1 / 4 / 2 / 1 / 1 & Đủ năm pha của một lượt tính. \\
+Reset bất đồng bộ khi bận & 2 & Giữa pha đọc và giữa pha xả. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Ngoài mô phỏng, khối còn được kiểm tra thêm hai cách:
+\begin{itemize}
+  \item \sig{verilator --lint-only -Wall} trên \sig{gemm_systolic_array} cho 0 cảnh báo.
+  \item Elaboration với \sig{P = 4} hoặc \sig{L_VPU = 3} bị dừng bởi đúng thông báo \sig{\$error} của module đỉnh.
+\end{itemize}
+
+\subsubsection{Kiểm tra khả năng phát hiện lỗi của testbench}
+
+Để biết testbench có bắt được lỗi thiết kế hay không, sáu lỗi được cài thủ công vào RTL, mỗi lần một lỗi, rồi chạy lại toàn bộ 14 kịch bản trên QuestaSim (Bảng~\ref{tab:sa_mut}). Cả sáu lỗi đều làm ít nhất một kịch bản FAIL. Sau mỗi lần chạy, RTL được trả về bản gốc.
+
+\begin{table}[htbp]
+\centering
+\caption{Lỗi cài vào RTL và kết quả chạy lại bộ kiểm thử}
+\label{tab:sa_mut}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.08} L{0.39} L{0.15} L{0.38}@{}}
+\toprule
+\textbf{STT} & \textbf{Lỗi cài vào} & \textbf{Kịch bản FAIL} & \textbf{Kịch bản phát hiện} \\
+\midrule
+1 & \sig{gemm_drain}: luôn chọn \sig{cur}, bỏ nhánh \sig{fifo_mem[rd_ptr]} khi \sig{trig[0] = 1}. & 14/14 & Mọi kịch bản (đoạn hàng mang sai \sig{o_row_idx}, \sig{o_row_col}, \sig{o_row_mask} hoặc cờ cuối lượt). \\
+2 & Đỉnh: \sig{start_acc = i_pe_start}, không chặn khi \sig{o_busy = 1}. & 1/14 & \sig{TC_SA_007}. \\
+3 & Đỉnh: \sig{o_pe_done} lấy từ \sig{done_dly[L_VPU-1]}, sớm 1 chu kỳ. & 14/14 & Mọi kịch bản. \\
+4 & \sig{gemm_drain}: FIFO không bị xóa khi \sig{i_clr}. & 1/14 & \sig{TC_SA_008}. \\
+5 & \sig{gemm_tile_seq}: \sig{o_first} bật ở \sig{cnt = 1} thay vì 0. & 14/14 & Mọi kịch bản (PE nạp lại bộ cộng dồn ở phần tử $k = 1$, nên tích của $k = 0$ bị ghi đè). \\
+6 & Đỉnh: \sig{o_busy} không bị xóa bởi \sig{i_soft_clr}. & 4/14 & \sig{TC_SA_008}, \sig{TC_SA_010}, \sig{random_s102}, \sig{random_s103}. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Lỗi 2, 4 và 6 chỉ lộ ra ở các kịch bản có lệnh bắt đầu khi bận hoặc có xóa mềm. Lỗi 6 bị phát hiện ở đúng bốn kịch bản có \sig{i_soft_clr}. Như vậy các kịch bản có hướng \sig{TC_SA_007}, \sig{TC_SA_008} và \sig{TC_SA_010} là cần thiết: chỉ chạy các lượt tính bình thường thì không phát hiện được ba lỗi này.
+
+\subsubsection{Phân tích chi tiết waveform kiểm thử}
+
+Các hình dưới đây chụp từ cửa sổ Wave của QuestaSim:
+\begin{itemize}
+  \item Clock có chu kỳ 10 ns, cạnh lên tại $5, 15, 25, \dots$ ns.
+  \item Testbench đổi tín hiệu vào ở cạnh xuống, tức giữa chu kỳ; DUT lấy mẫu ở cạnh lên kết thúc chu kỳ đó.
+  \item Với lượt tính có \sig{i_pe_start} được đặt lúc $T$ ns, chu kỳ $t$ của lượt là khoảng $[T - 5 + 10t,\ T + 5 + 10t]$ ns. Ví dụ, với $T = 40$ ns thì chu kỳ 0 là 35 -- 45 ns.
+  \item Mỗi con trỏ (đường đỏ, có tên ở dưới hình) đặt tại cạnh lên mở đầu chu kỳ của sự kiện.
+\end{itemize}
+
+\Needspace{12\baselineskip}
+\paragraph{1) Một lượt tính từ đầu tới cuối (\sig{TC_SA_001}, $M = N = 8$, $K = 4$):}
+Hình~\ref{fig:sa_wave_job} cho thấy toàn bộ lượt tính:
+\begin{itemize}
+  \item \sig{i_pe_start} được lấy mẫu ở cạnh 45 ns. Từ chu kỳ 1 (con trỏ \texttt{rd k=0}, 45 ns), \sig{o_busy = 1} và array đọc $k = 0 \dots 3$ trong bốn chu kỳ 1 … 4.
+  \item Sau 85 ns, \sig{o_a_rd_k} vẫn đếm 4 … 7 vì nó nối thẳng từ bộ đếm khe, nhưng \sig{o_a_rd_en = 0}: đây là bốn khe bọt của tile.
+  \item \sig{trig} lần lượt bằng \sig{01}, \sig{02}, …, \sig{80} từ chu kỳ 13 (165 ns) tới chu kỳ 20.
+  \item Tám đoạn hàng \sig{o_row_idx} $= 0 \dots 7$, mặt nạ \sig{ff}, ra ở chu kỳ 14 … 21 (175 -- 255 ns).
+  \item \sig{final_row} lên cùng đoạn hàng 7 (245 ns), rồi đi qua \sig{done_dly} (\sig{00001} $\rightarrow$ \sig{10000}).
+  \item \sig{o_pe_done} lên ở chu kỳ 26 (295 ns) và \sig{o_busy} về 0 từ 305 ns, đúng với Bảng~\ref{tab:sa_timing}.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/tc001_job.png}
+\caption{Waveform \sig{TC_SA_001}: đọc, xả tám đoạn hàng và \sig{o_pe_done} ở chu kỳ 26}
+\label{fig:sa_wave_job}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{2) Làm lệch ở cạnh trái lưới và thứ tự xả (\sig{TC_SA_001}):}
+Hình~\ref{fig:sa_wave_skew} tách từng bit của \sig{u_skew.o_west_vld} và \sig{u_drain.trig}:
+\begin{itemize}
+  \item \sig{west_vld[0]} bằng 1 trong chu kỳ 2 … 5 (55 -- 95 ns): bốn phần tử $k = 0 \dots 3$, trễ một chu kỳ so với yêu cầu đọc nhờ tầng căn chỉnh.
+  \item Mỗi hàng sau trễ thêm một chu kỳ; \sig{west_vld[7]} bằng 1 trong chu kỳ 9 … 12 (125 -- 165 ns). Đường chéo này là thứ tự mà PE$(r, 0)$ nhận dữ liệu.
+  \item Sau tám PE theo chiều ngang, các hàng kết thúc theo cùng thứ tự: \sig{trig[0]} ở chu kỳ 13 (165 ns) và \sig{trig[7]} ở chu kỳ 20 (235 ns), mỗi chu kỳ đúng một bit.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/tc001_skew.png}
+\caption{Waveform \sig{TC_SA_001}: cờ hợp lệ đã làm lệch ở cạnh trái lưới và tín hiệu chọn hàng của khối xả}
+\label{fig:sa_wave_skew}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{3) Nhân -- cộng trong PE(0,0) (\sig{TC_SA_001}):}
+Hình~\ref{fig:sa_wave_pe00} hiển thị các giá trị thập phân có dấu của PE(0,0). Bốn bước tính như sau:
+
+\begingroup\footnotesize
+\begin{center}
+\begin{tabular}{@{}C{0.12} L{0.20} R{0.08} R{0.08} R{0.10} R{0.10}@{}}
+\toprule
+\textbf{$k$} & \textbf{Chu kỳ (ns)} & \textbf{$a$} & \textbf{$b$} & \textbf{$a \cdot b$} & \textbf{\sig{acc} sau đó} \\
+\midrule
+0 & 2 (55 -- 65) & 39 & $-35$ & $-1365$ & $-1365$ \\
+1 & 3 (65 -- 75) & 98 & 106 & 10388 & 9023 \\
+2 & 4 (75 -- 85) & 1 & $-43$ & $-43$ & 8980 \\
+3 & 5 (85 -- 95) & 85 & 64 & 5440 & 14420 \\
+\bottomrule
+\end{tabular}
+\end{center}
+\endgroup
+
+\begin{itemize}
+  \item Ở bước $k = 0$, cờ \sig{i_first} làm \sig{acc} nạp thẳng tích, không cộng vào giá trị cũ.
+  \item Cờ \sig{i_first} cũng bằng 1 ở chu kỳ 1 và sau 135 ns, nhưng lúc đó \sig{i_vld = 0} nên không có tác dụng.
+  \item Ở bước $k = 3$, \sig{i_last = 1}, nên \sig{res} = 14420 từ chu kỳ 6 (95 ns), đúng công thức $S_0 + 1 + K$.
+  \item Giá trị này nằm ở lane 0 (\sig{0x00003854}) của \sig{o_row_data} khi đoạn hàng 0 ra ở 175 ns, khớp với dòng đầu của file kỳ vọng.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/tc001_pe00.png}
+\caption{Waveform \sig{TC_SA_001}: bốn bước nhân -- cộng của PE(0,0) và kết quả ở lane 0 của đoạn hàng 0}
+\label{fig:sa_wave_pe00}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{4) Sáu tile với hàng và cột thiếu (\sig{TC_SA_002}, lượt $M = 20$, $N = 12$, $K = 8$):}
+Lượt này có $T_M = 3$, $T_N = 2$, $N_T = 6$ và $I = 8$. Lượt bắt đầu lúc $T = 5420$ ns, nên chu kỳ 0 là 5415 -- 5425 ns (Hình~\ref{fig:sa_wave_partial}).
+\begin{itemize}
+  \item \textbf{Thứ tự tile:} cặp (\sig{o_a_rd_row}, \sig{o_b_rd_col}) đi theo thứ tự (0,0), (0,8), (8,0), (8,8), (16,0), (16,8). Tile 5 bắt đầu ở chu kỳ $S_5 = 41$ (5825 ns).
+  \item \textbf{FIFO metadata:} \sig{u_drain.cnt} lên 2 trong đúng một chu kỳ ở mỗi tile. Metadata của tile sau được đẩy vào ở chu kỳ $S_n + 15$, còn metadata của tile hiện tại chỉ được lấy ra ở chu kỳ $S_n + 16$. Đây là trường hợp FIFO cần hai mục.
+  \item \textbf{Cột thiếu:} các tile có $j_0 = 8$ chỉ có 4 cột hợp lệ, nên \sig{o_row_mask = 0f}.
+  \item \textbf{Hàng thiếu:} hai tile cuối chỉ xả hàng 16 … 19.
+  \item \textbf{Kết thúc:} \sig{final_row} lên cùng hàng 19 ở chu kỳ 61 (6025 ns) và \sig{o_pe_done} ở chu kỳ 66 (6075 ns), tổng cộng 40 đoạn hàng.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/tc002_partial.png}
+\caption{Waveform \sig{TC_SA_002} $(20, 12, 8)$: thứ tự tile, FIFO metadata hai mục và mặt nạ cột \sig{0f}}
+\label{fig:sa_wave_partial}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{5) Khe bọt khi $K < 8$ (\sig{TC_SA_004}, lượt $M = N = 16$, $K = 4$):}
+Với $K = 4$, mỗi tile vẫn chiếm $I = 8$ khe (Hình~\ref{fig:sa_wave_bubble}).
+\begin{itemize}
+  \item \sig{u_seq.cnt} đếm $0 \dots 7$ cho mỗi tile, nhưng \sig{o_a_rd_en} chỉ bằng 1 ở bốn khe đầu.
+  \item Bốn tile bắt đầu ở chu kỳ 1, 9, 17, 25 (con trỏ \texttt{tile 0} và \texttt{tile 1} ở 45 và 125 ns).
+  \item Nhờ khoảng cách 8 chu kỳ, 32 đoạn hàng của bốn tile ra liên tục trong 32 chu kỳ (chu kỳ 14 … 45). Cổng xả không có chu kỳ trống và cũng không có hai đoạn hàng trùng nhau.
+  \item \sig{o_pe_done} đến ở chu kỳ 50 (535 ns), đúng $3 \cdot 8 + 4 + 8 + 7 + 4 + 3$.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/tc004_bubble.png}
+\caption{Waveform \sig{TC_SA_004} $(16, 16, 4)$: bốn khe đọc và bốn khe bọt trong mỗi tile}
+\label{fig:sa_wave_bubble}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{6) Xóa mềm khi đang xả tile cuối (\sig{TC_SA_008}, lượt thứ ba, xóa ở chu kỳ 45):}
+Lượt $(16, 16, 8)$ này bắt đầu lúc $T = 690$ ns, nên chu kỳ 45 là 1135 -- 1145 ns (Hình~\ref{fig:sa_wave_clr}).
+\begin{itemize}
+  \item \textbf{Trước khi xóa:} tile cuối ($i_0 = 8$, $j_0 = 8$) đã xả các hàng 8 … 11. Trong chu kỳ 45, \sig{trig = 10} chọn hàng 12.
+  \item \textbf{Tại cạnh 1145 ns:} \sig{i_soft_clr} được lấy mẫu; \sig{o_busy}, \sig{o_row_valid} và \sig{done_dly} cùng về 0. Đoạn hàng 12 không được xuất, và các hàng 13 … 15 cũng không được chọn vì cờ trong lưới đã bị xóa.
+  \item \sig{o_row_idx} vẫn đổi thành 12 vì trường này không bị xóa, nhưng \sig{o_row_valid = 0} nên VPU không ghi.
+  \item \textbf{Kết quả:} scoreboard ghi nhận 28 đoạn hàng đã xuất, 4 đoạn bị hủy và không có \sig{o_pe_done} cho lượt này.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/tc008_clr.png}
+\caption{Waveform \sig{TC_SA_008}: \sig{i_soft_clr} ở chu kỳ 45 dừng việc xả và hủy \sig{o_pe_done}}
+\label{fig:sa_wave_clr}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{7) Lệnh bắt đầu khi bận bị bỏ qua (\sig{TC_SA_007}):}
+Lượt đầu $(16, 16, 8)$ bắt đầu lúc 40 ns. Testbench phát thêm \sig{i_pe_start} khi array đang bận (Hình~\ref{fig:sa_wave_spurious}).
+\begin{itemize}
+  \item \textbf{Chu kỳ 46} (con trỏ \texttt{start@46}, 495 ns): \sig{o_busy = 1}, nên \sig{start_acc} giữ 0 và \sig{u_seq.state} không đổi.
+  \item \textbf{Chu kỳ 54} (575 ns): \sig{o_pe_done} và \sig{i_pe_start} cùng bằng 1. Lúc lấy mẫu ở cạnh 585 ns, \sig{o_busy} vẫn bằng 1, nên lệnh này cũng bị bỏ qua.
+  \item \textbf{Lượt thứ hai:} testbench giữ \sig{i_pe_start} cho chu kỳ 0 của lượt mới (585 -- 595 ns). Lệnh được nhận ở cạnh 595 ns; \sig{o_busy} và trạng thái ISSUE lên cùng lúc, và lần đọc đầu tiên xuất hiện ngay chu kỳ 1.
+  \item Lượt đầu vẫn cho đủ 32 đoạn hàng và \sig{o_pe_done} đúng chu kỳ 54. Bốn lệnh thừa được RTL assertion AS-01 báo lại trong log.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/tc007_spurious.png}
+\caption{Waveform \sig{TC_SA_007}: \sig{i_pe_start} khi bận bị bỏ qua, lệnh kế tiếp được nhận ngay sau \sig{o_pe_done}}
+\label{fig:sa_wave_spurious}
+\end{figure}
+
+\FloatBarrier
+\section*{Kết luận}
+\addcontentsline{toc}{section}{Kết luận}
+
+Báo cáo đã trình bày thiết kế và kết quả kiểm chứng đơn vị của khối Systolic Array trong bộ tăng tốc GEMM \sig{INT8}.
+
+\textbf{Về thiết kế}, khối dùng lưới $8 \times 8$ PE kiểu output-stationary và chạy theo một lịch cố định:
+\begin{itemize}
+  \item Mỗi tile chiếm $I = \max(K, 8)$ chu kỳ. Khoảng cách này đủ để thanh ghi \sig{res} không bị ghi đè trước khi được xả, để cổng xả chỉ cần một đoạn hàng mỗi chu kỳ, và để FIFO metadata chỉ cần hai mục.
+  \item Khối xả chọn hàng bằng tín hiệu một nóng \sig{trig} và lấy metadata ra khi \sig{trig[0] = 1}, nên không cần bộ mã hóa ưu tiên hay bộ đếm hàng riêng.
+  \item Hàng và cột thừa được xử lý bằng hai mặt nạ, phần mềm không phải đệm M, N lên bội của 8.
+  \item Chỉ thanh ghi điều khiển và cờ hợp lệ có reset; các thanh ghi dữ liệu (phần lớn số flip-flop) không có reset.
+\end{itemize}
+
+\textbf{Về kiểm chứng}, kết quả được tóm tắt trong bảng dưới.
+
+\begin{table}[htbp]
+\centering
+\caption*{Tóm tắt thiết kế và kiểm chứng khối Systolic Array}
+\begingroup\footnotesize\setlength{\tabcolsep}{4pt}\renewcommand{\arraystretch}{1.1}
+\begin{tabular}{@{}L{0.26} L{0.74}@{}}
+\toprule
+\textbf{Tiêu chí} & \textbf{\sig{gemm_systolic_array}} \\
+\midrule
+Kiến trúc RTL & Lưới $8 \times 8$ output-stationary, 5 module con; 64 MAC mỗi chu kỳ. \\
+Thời gian tính & $(N_T - 1)\max(K, 8) + K + 8 + r_{last} + 7$ chu kỳ; 534 chu kỳ cho $M = N = K = 32$. \\
+Kỹ thuật chính & Lịch cố định không bắt tay; làm lệch 28 + 28 tầng; khối xả một nóng với FIFO metadata hai mục; mặt nạ hàng và cột cho M, N bất kỳ. \\
+Reset & \sig{rst_n} và \sig{i_soft_clr} chỉ nối tới thanh ghi điều khiển và cờ hợp lệ. \\
+SVA & 7 assertion trong RTL; checker ngoài có 12 nhóm assertion và 6 cover property, lỗi được tính vào kết quả. \\
+Kết quả & 14 kịch bản (11 có hướng, 3 ngẫu nhiên) $\times$ 2 trình mô phỏng: 28/28 PASS, 12198 lượt kiểm tra mỗi trình mô phỏng, 2397 đoạn hàng so từng bit; lint 0 cảnh báo; chặn \sig{P = 4} và \sig{L_VPU = 3}. \\
+Phát hiện lỗi & 6/6 lỗi cài thủ công vào RTL làm ít nhất một kịch bản FAIL (Bảng~\ref{tab:sa_mut}). \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}

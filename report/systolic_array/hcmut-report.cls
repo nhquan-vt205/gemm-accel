@@ -1,0 +1,164 @@
+\NeedsTeXFormat{LaTeX2e}
+\ProvidesClass{hcmut-report}
+
+\DeclareOption*{\PassOptionsToClass{\CurrentOption}{article}}
+\ProcessOptions\relax
+\LoadClass[12pt,a4paper]{article}
+
+\RequirePackage[utf8]{vntex,inputenc}
+\RequirePackage{anyfontsize,amsmath,amssymb}
+\RequirePackage[T5]{fontenc}
+\RequirePackage{lmodern}
+
+\RequirePackage{geometry,graphicx,indentfirst,setspace}
+\RequirePackage{booktabs}
+\RequirePackage[center]{caption}
+
+\RequirePackage{fancyhdr,hyperref}
+
+\RequirePackage[vietnamese]{babel}
+
+% Custom commands
+\newcommand{\Month}{%
+  \ifcase \the\month
+  \or Tháng 1%
+  \or Tháng 2%
+  \or Tháng 3%
+  \or Tháng 4%
+  \or Tháng 5%
+  \or Tháng 6%
+  \or Tháng 7%
+  \or Tháng 8%
+  \or Tháng 9%
+  \or Tháng 10%
+  \or Tháng 11%
+  \or Tháng 12%
+  \fi
+}
+
+\newcommand{\@upperuniname}{Đại học Quốc gia TP. Hồ Chí Minh}
+\newcommand{\@uniname}{Trường Đại học Bách khoa}
+
+\newcommand{\@deptname}{Khoa Khoa học và Kỹ thuật Máy tính}
+\newcommand{\deptname}[1]{\renewcommand{\@deptname}{#1}}
+
+\newcommand{\@coursename}{Đồ án Tốt nghiệp}
+\newcommand{\coursename}[1]{\renewcommand{\@coursename}{#1}}
+
+\newcommand{\@reporttype}{Báo cáo Kỹ thuật}
+\newcommand{\reporttype}[1]{\renewcommand{\@reporttype}{#1}}
+
+\renewcommand{\@title}{Tiêu đề báo cáo}
+
+\newcommand{\@advisor}{& Giảng viên hướng dẫn &}
+\newcommand{\advisor}[1]{\renewcommand{\@advisor}{#1}}
+
+\newcommand{\@stuname}{& Sinh viên thực hiện & MSSV \\}
+\newcommand{\stuname}[1]{\renewcommand{\@stuname}{#1}}
+
+\newcommand{\@reportplace}{TP. Hồ Chí Minh}
+\newcommand{\reportplace}[1]{\renewcommand{\@reportplace}{#1}}
+
+\newcommand{\@reporttime}{\Month\ năm \the\year}
+\newcommand{\reporttime}[1]{\renewcommand{\@reporttime}{#1}}
+
+\geometry{
+  paper=a4paper,
+  left=3cm,
+  right=2cm,
+  vmargin=2cm,
+  includeheadfoot=true,
+  headheight=40pt
+}
+
+\onehalfspacing
+\raggedbottom
+\renewcommand{\arraystretch}{1.2}
+
+\setcounter{secnumdepth}{3}
+\setcounter{tocdepth}{3}
+
+\AtBeginDocument{\counterwithin{equation}{section}}
+\AtBeginDocument{\counterwithin{table}{section}}
+\AtBeginDocument{\counterwithin{figure}{section}}
+
+\hypersetup{
+  colorlinks=true,
+  linkcolor=black,
+  urlcolor=blue!70!black
+}
+
+\renewcommand{\headrulewidth}{0.3pt}
+\renewcommand{\footrulewidth}{0pt}
+
+\pagestyle{fancy}
+\fancyhf{}
+
+\if@twoside
+  \fancyhead[EL]{
+    \rmfamily\footnotesize\bfseries
+    \begin{tabular}{@{}rl@{}}
+      \raisebox{-4pt}{\includegraphics[width=20pt]{graphics/hcmut.png}} &
+      \begin{tabular}{@{}l@{}}
+        \@uniname \\
+        \@deptname
+      \end{tabular}
+    \end{tabular}
+  }
+  \fancyhead[OR]{
+    \rmfamily\footnotesize\bfseries
+    \begin{tabular}{@{}rl@{}}
+      \begin{tabular}{@{}r@{}}
+        \@uniname \\
+        \@deptname
+      \end{tabular} &
+      \raisebox{-4pt}{\includegraphics[width=20pt]{graphics/hcmut.png}}
+    \end{tabular}
+  }
+\else
+  \fancyhead[R]{
+    \rmfamily\footnotesize\bfseries
+    \begin{tabular}{@{}rl@{}}
+      \begin{tabular}{@{}r@{}}
+        \@uniname \\
+        \@deptname
+      \end{tabular} &
+      \raisebox{-4pt}{\includegraphics[width=20pt]{graphics/hcmut.png}}
+    \end{tabular}
+  }
+\fi
+
+\fancyfoot[C]{\thepage}
+
+\newcommand{\coverpage}{
+  \pagestyle{empty}
+  \begin{titlepage}
+    \centering
+    \vspace*{0.2cm}
+    {\bfseries\MakeUppercase{\@upperuniname}\par}
+    {\bfseries\MakeUppercase{\@uniname}\par}
+    {\bfseries\MakeUppercase{\@deptname}\par}
+    \vfill
+    \includegraphics[scale=0.34]{graphics/hcmut.png}
+    \vfill
+    \begin{tabular}{@{}c@{}}
+      {\Large\bfseries \@coursename} \\[6pt]
+      \midrule
+      \\[4pt]
+      {\large\bfseries \@reporttype} \\[10pt]
+      {\LARGE\bfseries\setstretch{1.25}\parbox[c]{0.88\linewidth}{\centering \@title}} \\[10pt]
+      \bottomrule
+    \end{tabular}
+    \vfill
+    \mdseries
+    \begin{tabular}{@{}rll@{}}
+      GVHD: \@advisor \\
+      SVTH: \@stuname \\
+    \end{tabular}
+    \vfill
+    {\bfseries\MakeUppercase{\@reportplace, \@reporttime}\par}
+    \vspace*{0.2cm}
+  \end{titlepage}
+  \clearpage
+  \pagestyle{fancy}
+}

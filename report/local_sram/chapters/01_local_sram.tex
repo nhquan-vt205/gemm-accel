@@ -1,0 +1,732 @@
+\section{Thiết kế và kiểm chứng khối Scratchpad Memory}
+\label{chap:spm}
+
+\subsection{Mô tả sơ bộ chức năng và vai trò trong SoC}
+\label{sec:spm_role}
+
+Scratchpad Memory (\sig{gemm_local_sram}, thực thể \sig{u_sram}) là bộ nhớ cục bộ duy nhất của bộ tăng tốc. Mọi dữ liệu của một lát đều đi qua khối này:
+\begin{itemize}
+  \item DMA ghi ma trận A, B và vector \textit{bias} vào các buffer A, B, BIAS, mỗi chu kỳ một word 32 bit;
+  \item Systolic Array đọc mỗi chu kỳ một vector 8 phần tử \sig{INT8} của A và một vector của B;
+  \item VPU đọc mỗi chu kỳ 8 hệ số \textit{bias} \sig{INT32} và ghi một đoạn hàng kết quả 8 phần tử (\sig{INT32} hoặc \sig{INT8}) vào buffer C;
+  \item DMA đọc kết quả từ buffer C, mỗi chu kỳ một word.
+\end{itemize}
+Mỗi buffer có hai bank. Main FSM chọn bank cho phía tính (array và VPU) qua bốn tín hiệu \sig{i_comp_bank_*}; phía DMA dùng bank ghi trong lệnh của nó. Vì hai phía làm việc trên hai bank khác nhau, DMA nạp lát kế tiếp và xuất lát trước trong khi phía tính dùng lát hiện tại.
+
+Khối được thiết kế theo ba nguyên tắc:
+\begin{itemize}
+  \item \textbf{Không có backpressure, độ trễ cố định:} \sig{o_dw_ready} và \sig{o_dr_ready} luôn bằng 1. Mọi lệnh đọc trả dữ liệu đúng một chu kỳ sau; mọi lệnh ghi có hiệu lực ở cạnh clock cuối chu kỳ có lệnh. Nhờ vậy array và VPU chạy theo lịch cố định mà không cần bắt tay.
+  \item \textbf{Chia sub-bank một cổng:} mỗi bank được chia thành nhiều RAM một cổng nhỏ (sub-bank) sao cho 8 phần tử của một truy cập phía tính luôn nằm ở các sub-bank khác nhau. Một chu kỳ có thể phục vụ đồng thời bốn truy cập phía tính và hai truy cập DMA mà không cần RAM nhiều cổng.
+  \item \textbf{Trọng tài xác định:} nếu DMA và phía tính cùng chọn một sub-bank (lỗi lập lịch của Main FSM), DMA thắng. Hành vi RTL vẫn xác định, còn assertion trong mô phỏng báo lỗi lập lịch đó.
+\end{itemize}
+
+Mỗi bank chứa A 256 word, B 256 word, C 1024 word và BIAS 32 word, tức 1568 word. Hai bank có tổng cộng 3136 word $\times$ 32 bit $= 100\,352$ bit $= 12{,}25$ KiB. Nội dung RAM không được khởi tạo bởi reset. Bảng~\ref{tab:spm_ports} liệt kê các cổng của khối.
+
+\begingroup\footnotesize
+\begin{longtable}{@{}L{0.22} C{0.09} C{0.10} L{0.59}@{}}
+\caption{Danh sách cổng giao tiếp của \sig{gemm_local_sram} (\sig{P = 8})}
+\label{tab:spm_ports} \\
+\toprule
+\textbf{Tên tín hiệu} & \textbf{Độ rộng} & \textbf{Hướng} & \textbf{Chức năng} \\
+\midrule
+\endfirsthead
+\caption[]{Danh sách cổng giao tiếp của \sig{gemm_local_sram} (tiếp theo)} \\
+\toprule
+\textbf{Tên tín hiệu} & \textbf{Độ rộng} & \textbf{Hướng} & \textbf{Chức năng} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\multicolumn{4}{@{}l}{\textit{Nhóm 1: Clock và reset}} \\
+\sig{clk}, \sig{rst_n} & 1, 1 & Vào & Clock $100\text{ MHz}$; reset mức thấp, tác động bất đồng bộ. \\
+\sig{i_soft_clr} & 1 & Vào & Xóa mềm đồng bộ một chu kỳ: hủy phản hồi của lệnh đọc DMA trong chu kỳ đó. Không xóa nội dung RAM. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 2: Cổng ghi của DMA (A, B, BIAS)}} \\
+\sig{i_dw_valid} & 1 & Vào & Yêu cầu ghi một word. \\
+\sig{i_dw_buf} & 2 & Vào & Buffer đích: 0 = A, 1 = B, 2 = BIAS; giá trị 3 không hợp lệ. \\
+\sig{i_dw_bank} & 1 & Vào & Bank đích. \\
+\sig{i_dw_addr} & 10 & Vào & Địa chỉ word logic: $0 \dots 255$ cho A, B; $0 \dots 31$ cho BIAS. \\
+\sig{i_dw_data} & 32 & Vào & Word ghi, giữ nguyên thứ tự byte của DRAM. \\
+\sig{o_dw_ready} & 1 & Ra & Luôn bằng 1. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 3: Cổng đọc của DMA (C)}} \\
+\sig{i_dr_valid}, \sig{i_dr_bank} & 1, 1 & Vào & Yêu cầu đọc một word của buffer C và bank nguồn. \\
+\sig{i_dr_addr} & 10 & Vào & Địa chỉ word logic trong C, $0 \dots 1023$. \\
+\sig{o_dr_ready} & 1 & Ra & Luôn bằng 1. \\
+\sig{o_dr_rvalid} & 1 & Ra & Bằng 1 đúng một chu kỳ sau mỗi yêu cầu đọc được nhận; không có \sig{ready} cho kênh trả dữ liệu. \\
+\sig{o_dr_rdata} & 32 & Ra & Word đọc, hợp lệ khi \sig{o_dr_rvalid = 1}. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 4: Bank phía tính (từ Main FSM)}} \\
+\sig{i_comp_bank_a}, \sig{_b}, \sig{_bias}, \sig{_c} & $4 \times 1$ & Vào & Bank của từng buffer dành cho phía tính; giữ nguyên trong suốt pha tính. \\
+\sig{i_comp_active} & 1 & Vào & Báo pha tính đang chạy. Chỉ dùng cho assertion, không điều khiển RAM. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 5: Đọc A và B (từ Systolic Array)}} \\
+\sig{i_a_rd_en}, \sig{i_a_rd_row}, \sig{i_a_rd_k} & 1, 5, 5 & Vào & Đọc vector A: hàng đầu $i_0$ (bội của 8) và chỉ số $k$. \\
+\sig{o_a_rd_data} & 64 & Ra & Lane $r$ tại \sig{[8r +: 8]} = $A[i_0 + r][k]$, một chu kỳ sau yêu cầu. \\
+\sig{i_b_rd_en}, \sig{i_b_rd_k}, \sig{i_b_rd_col} & 1, 5, 5 & Vào & Đọc vector B: chỉ số $k$ và cột đầu $j_0$ (bội của 8). \\
+\sig{o_b_rd_data} & 64 & Ra & Lane $c$ tại \sig{[8c +: 8]} = $B[k][j_0 + c]$, một chu kỳ sau yêu cầu. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 6: Đọc BIAS và ghi C (từ VPU)}} \\
+\sig{i_bias_rd_en}, \sig{i_bias_rd_col} & 1, 5 & Vào & Đọc 8 hệ số \textit{bias} bắt đầu từ cột $j_0$ (bội của 8). \\
+\sig{o_bias_rd_data} & 256 & Ra & Lane $c$ tại \sig{[32c +: 32]} = $\textit{bias}[j_0 + c]$, một chu kỳ sau yêu cầu. \\
+\sig{i_c_wr_en} & 1 & Vào & Ghi một đoạn hàng vào C ở cạnh clock cuối chu kỳ. \\
+\sig{i_c_wr_fmt} & 1 & Vào & 0: \sig{INT32}, phần tử $c$ tại \sig{[32c +: 32]}; 1: \sig{INT8}, phần tử $c$ tại \sig{[8c +: 8]}, bit \sig{[255:64]} = 0. \\
+\sig{i_c_wr_row}, \sig{i_c_wr_col} & 5, 5 & Vào & Hàng $i$ và cột đầu $j_0$ (bội của 8) của đoạn hàng. \\
+\sig{i_c_wr_data} & 256 & Vào & Dữ liệu đoạn hàng theo định dạng \sig{i_c_wr_fmt}. \\
+\sig{i_c_wr_mask} & 8 & Vào & Bit $c$ = 1 thì ghi phần tử $c$; bit $c$ = 0 thì giữ nguyên giá trị cũ. \\
+\end{longtable}
+\endgroup
+
+\subsection{Các kỹ thuật thiết kế và cơ chế hoạt động của từng module}
+\label{sec:spm_arch}
+
+\subsubsection{Tổ chức khối}
+
+Mã nguồn nằm trong \path{src/rtl/local_sram/}, gồm năm module con và logic ở module đỉnh (Hình~\ref{fig:spm_arch}):
+\begin{itemize}
+  \item \sig{gemm_spm_ram}: RAM một cổng, đọc đồng bộ, độ sâu và byte enable là tham số. Mọi sub-bank đều là một thực thể của module này.
+  \item \sig{gemm_spm_a} (\sig{u_a}), \sig{gemm_spm_b} (\sig{u_b}), \sig{gemm_spm_bias} (\sig{u_bias}), \sig{gemm_spm_c} (\sig{u_c}): mỗi module là một buffer gồm hai bank. Mỗi module tự tính địa chỉ cục bộ, chọn bên truy cập cho từng sub-bank và ghép dữ liệu đầu ra.
+  \item Logic trong \sig{gemm_local_sram}: giải mã \sig{i_dw_buf} thành ba tín hiệu ghi riêng cho A, B, BIAS; gán \sig{ready} bằng 1; tạo thanh ghi \sig{o_dr_rvalid}.
+\end{itemize}
+Bốn module buffer chỉ chứa RAM và thanh ghi dữ liệu nên không có cổng \sig{rst_n}.
+
+\begin{figure}[htbp]
+\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[font=\small, buf/.style={blk, minimum width=3.4cm, text width=3.2cm}]
+  % frame of the top module
+  \draw[red!65!black, line width=1.0pt, fill=gray!3, rounded corners=4pt] (2.0,-1.4) rectangle (11.5,7.25);
+  \node[anchor=west, font=\bfseries\footnotesize, color=red!65!black] at (2.15,6.95) {\sig{gemm_local_sram} (\sig{u_sram})};
+
+  % external blocks
+  \node[blkc, minimum width=1.6cm, minimum height=8.2cm] (dma) at (0.7,2.75) {\textbf{DMA}\\[3pt]{\scriptsize \sig{gemm_dma}}};
+  \node[blkc, minimum width=3.4cm, minimum height=0.8cm] (fsm) at (9.4,8.55) {\textbf{Main FSM}};
+  \node[blkc, minimum width=2.0cm, minimum height=2.6cm] (arr) at (15.6,5.1) {\textbf{Systolic}\\\textbf{Array}};
+  \node[blkc, minimum width=2.0cm, minimum height=3.0cm] (vpu) at (15.6,1.75) {\textbf{VPU}};
+
+  % internal blocks
+  \node[blkn, minimum width=2.0cm, minimum height=1.0cm] (dec) at (4.4,4.3) {\textbf{Giải mã}\\{\scriptsize \sig{i_dw_buf}}};
+  \node[blkn, minimum width=2.0cm, minimum height=0.9cm] (rv) at (6.0,-0.2) {\textbf{\sig{o_dr_rvalid}}\\{\scriptsize FF, reset bất đồng bộ}};
+  \node[buf] (ua) at (9.4,5.9) {\textbf{\sig{u_a}} {\scriptsize \sig{gemm_spm_a}}\\{\scriptsize $2 \times 8$ RAM $32 \times 32$ bit}};
+  \node[buf] (ub) at (9.4,4.3) {\textbf{\sig{u_b}} {\scriptsize \sig{gemm_spm_b}}\\{\scriptsize $2 \times 2$ RAM $128 \times 32$ bit}};
+  \node[buf] (ubias) at (9.4,2.7) {\textbf{\sig{u_bias}} {\scriptsize \sig{gemm_spm_bias}}\\{\scriptsize $2 \times 8$ RAM $4 \times 32$ bit}};
+  \node[buf] (uc) at (9.4,1.0) {\textbf{\sig{u_c}} {\scriptsize \sig{gemm_spm_c}}\\{\scriptsize $2 \times 8$ RAM $128 \times 32$ bit}\\{\scriptsize có byte enable}};
+
+  % DMA write path
+  \draw[dat] (dma.east |- dec.west) -- node[pos=0.55, above, lbl, text=blue!65!black] {\sig{i_dw_*}} (dec.west);
+  \draw[dat] (dec.east) -- (5.9,4.3) |- node[pos=0.75, above, lbl, text=blue!65!black] {\sig{dw_a}} (ua.west);
+  \draw[dat] (dec.east) -- node[pos=0.6, above, lbl, text=blue!65!black] {\sig{dw_b}} (ub.west);
+  \draw[dat] (5.9,4.3) |- node[pos=0.75, above, lbl, text=blue!65!black] {\sig{dw_bias}} (ubias.west);
+
+  % DMA read path
+  \draw[dat] (dma.east |- uc.west) -- node[pos=0.25, above, lbl, text=blue!65!black] {\sig{i_dr_*}} (uc.west);
+  \draw[ctl] (rv.north |- uc.west) -- node[right, lbl, text=red!65!black] {\sig{i_dr_valid}} (rv.north);
+  \draw[ctl] (rv.west) -- node[pos=0.5, above, lbl, text=red!65!black] {\sig{o_dr_rvalid}} (dma.east |- rv.west);
+  \draw[dat] (uc.south) -- (9.4,-1.05) -- node[pos=0.1, above, lbl, text=blue!65!black] {\sig{o_dr_rdata}} (dma.east |- 0,-1.05);
+
+  % compute banks
+  \draw[ctl] (fsm.south) -- node[pos=0.3, right, lbl, text=red!65!black] {\sig{i_comp_bank_a/b/bias/c} (tới cả bốn buffer)} (ua.north);
+
+  % compute side
+  \draw[dat] ([yshift=2.5mm]ua.east) -- node[pos=0.6, above, lbl, text=blue!65!black] {\sig{o_a_rd_data} (64)} ([yshift=2.5mm]arr.west |- ua.east);
+  \draw[ctl] ([yshift=-2.5mm]arr.west |- ua.east) -- node[pos=0.4, below, lbl, text=red!65!black] {\sig{i_a_rd_*}} ([yshift=-2.5mm]ua.east);
+  \draw[dat] ([yshift=2.5mm]ub.east) -- node[pos=0.6, above, lbl, text=blue!65!black] {\sig{o_b_rd_data} (64)} ([yshift=2.5mm]arr.west |- ub.east);
+  \draw[ctl] ([yshift=-2.5mm]arr.west |- ub.east) -- node[pos=0.4, below, lbl, text=red!65!black] {\sig{i_b_rd_*}} ([yshift=-2.5mm]ub.east);
+  \draw[dat] ([yshift=2.5mm]ubias.east) -- node[pos=0.45, above, lbl, text=blue!65!black] {\sig{o_bias_rd_data} (256)} ([yshift=2.5mm]vpu.west |- ubias.east);
+  \draw[ctl] ([yshift=-2.5mm]vpu.west |- ubias.east) -- node[pos=0.4, below, lbl, text=red!65!black] {\sig{i_bias_rd_*}} ([yshift=-2.5mm]ubias.east);
+  \draw[dat] (vpu.west |- uc.east) -- node[pos=0.4, above, lbl, text=blue!65!black] {\sig{i_c_wr_*} (256)} (uc.east);
+\end{tikzpicture}
+\end{adjustbox}
+\caption{Sơ đồ khối của \sig{gemm_local_sram} (đường đỏ: điều khiển, đường xanh: dữ liệu)}
+\label{fig:spm_arch}
+\end{figure}
+
+\subsubsection{Bố cục logic và tổ chức sub-bank}
+
+Mỗi buffer có một không gian địa chỉ word logic, là địa chỉ mà DMA dùng (Bảng~\ref{tab:spm_layout}). Phần tử \sig{INT8} của A và B được đóng gói bốn phần tử một word, phần tử có chỉ số thấp ở byte thấp, giống thứ tự byte trong DRAM. Buffer C không lưu định dạng: cùng một vùng nhớ chứa kết quả \sig{INT32} (một phần tử một word) hoặc \sig{INT8} (bốn phần tử một word, chỉ dùng 256 word đầu).
+
+\begin{table}[htbp]
+\centering
+\caption{Địa chỉ word logic trong một bank}
+\label{tab:spm_layout}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.16} L{0.38} L{0.46}@{}}
+\toprule
+\textbf{Buffer} & \textbf{Địa chỉ word $a$} & \textbf{Nội dung word} \\
+\midrule
+A & $\{i[4{:}0],\ k_w[2{:}0]\}$, $k_w = \lfloor k/4 \rfloor$ & Byte $e$ = $A[i][4k_w + e]$ \\
+B & $\{k[4{:}0],\ j_w[2{:}0]\}$, $j_w = \lfloor j/4 \rfloor$ & Byte $e$ = $B[k][4j_w + e]$ \\
+BIAS & $j[4{:}0]$ & $\textit{bias}[j]$ \\
+C, \sig{INT32} & $\{i[4{:}0],\ j[4{:}0]\}$ & $C[i][j]$, word $0 \dots 1023$ \\
+C, \sig{INT8} & $\{i[4{:}0],\ j_w[2{:}0]\}$ & Byte $e$ = $Y[i][4j_w + e]$ ($Y$: kết quả \sig{INT8} của VPU), word $0 \dots 255$ \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Phía tính đọc hoặc ghi 8 phần tử trong một chu kỳ, nhưng 8 phần tử đó nằm ở các word khác nhau. Ví dụ, một vector A gồm 8 hàng $i_0 \dots i_0 + 7$ ở cùng cột $k$, tức 8 word khác nhau. Nếu mỗi bank là một RAM một cổng thì cần 8 chu kỳ cho một vector. Thay vào đó, mỗi bank được chia thành các sub-bank sao cho các word của một truy cập luôn nằm ở các sub-bank khác nhau (Bảng~\ref{tab:spm_subbank}).
+
+\begin{table}[htbp]
+\centering
+\caption{Sub-bank của mỗi bank và ánh xạ địa chỉ}
+\label{tab:spm_subbank}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.10} C{0.10} L{0.20} L{0.18} L{0.42}@{}}
+\toprule
+\textbf{Buffer} & \textbf{Số sub-bank} & \textbf{Sâu $\times$ rộng} & \textbf{Sub-bank của $a$} & \textbf{Địa chỉ cục bộ} \\
+\midrule
+A & 8 & $32 \times 32$ bit & $a[5{:}3] = i[2{:}0]$ & $\{a[7{:}6],\ a[2{:}0]\} = \{i[4{:}3],\ k_w\}$ (5 bit) \\
+B & 2 & $128 \times 32$ bit & $a[0] = j_w[0]$ & $a[7{:}1] = \{k,\ j_w[2{:}1]\}$ (7 bit) \\
+BIAS & 8 & $4 \times 32$ bit & $a[2{:}0] = j[2{:}0]$ & $a[4{:}3]$ (2 bit) \\
+C & 8 & $128 \times 32$ bit, byte enable & $a[2{:}0]$ & $a[9{:}3]$ (7 bit) \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Vì $i_0$ và $j_0$ luôn là bội của 8, mỗi truy cập phía tính chạm các sub-bank sau, không sub-bank nào bị chạm hai lần:
+\begin{itemize}
+  \item \textbf{Đọc A $(i_0, k)$:} 8 hàng $i_0 + r$ có $i[2{:}0] = r$ khác nhau, nên chạm cả 8 sub-bank. Sub-bank $r$ đọc địa chỉ cục bộ $\{i_0[4{:}3],\ k[4{:}2]\}$; lane $r$ là byte $k[1{:}0]$ của word đọc được.
+  \item \textbf{Đọc B $(k, j_0)$:} 8 cột $j_0 \dots j_0 + 7$ nằm trong hai word $j_w = j_0/4$ và $j_0/4 + 1$, có $j_w[0]$ lần lượt bằng 0 và 1, nên chạm cả 2 sub-bank tại địa chỉ $\{k,\ j_0[4{:}3]\}$. Lane $0 \dots 3$ lấy từ sub-bank 0, lane $4 \dots 7$ từ sub-bank 1.
+  \item \textbf{Đọc BIAS $(j_0)$:} sub-bank $c$ đọc địa chỉ $j_0[4{:}3]$ và trả về lane $c$.
+  \item \textbf{Ghi C \sig{INT32} $(i, j_0)$:} lane $c$ ghi vào sub-bank $c$ tại $\{i,\ j_0[4{:}3]\}$, cả 4 byte nếu \sig{mask[c] = 1}.
+  \item \textbf{Ghi C \sig{INT8} $(i, j_0)$:} 8 byte của đoạn hàng là hai word $w = 0, 1$ có địa chỉ $\{i,\ j_0/4 + w\}$. Vì $8i$ chia hết cho 8, word $w$ nằm ở sub-bank $\{j_0[4{:}3],\ w\}$ tại địa chỉ cục bộ $i$. Chỉ hai sub-bank này được chạm; byte enable $e$ của word $w$ là \sig{mask[4w + e]}.
+  \item \textbf{DMA:} mỗi chu kỳ một word ghi (A, B hoặc BIAS) và một word đọc (C), mỗi word chạm đúng một sub-bank.
+\end{itemize}
+
+Bảng~\ref{tab:spm_timing} tóm tắt thời điểm của các cổng. Gọi $t$ là chu kỳ có lệnh.
+
+\begin{table}[htbp]
+\centering
+\caption{Thời điểm của các cổng ($t$ là chu kỳ có lệnh)}
+\label{tab:spm_timing}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.38} L{0.62}@{}}
+\toprule
+\textbf{Lệnh ở chu kỳ $t$} & \textbf{Kết quả} \\
+\midrule
+Đọc A, B, BIAS & Dữ liệu ở cổng ra trong chu kỳ $t + 1$. \\
+Đọc C của DMA & \sig{o_dr_rvalid = 1} và dữ liệu ở chu kỳ $t + 1$. \\
+Ghi A, B, BIAS (DMA), ghi C (VPU) & Có trong RAM từ chu kỳ $t + 1$: lệnh đọc cùng word ở chu kỳ $t + 1$ thấy dữ liệu mới. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\subsubsection{RAM một cổng (\sig{gemm_spm_ram.sv})}
+
+Mỗi sub-bank là một thực thể \sig{gemm_spm_ram} với hai tham số: \sig{DEPTH} (32, 128 hoặc 4) và \sig{BE} (1 chỉ cho buffer C). Module được viết theo mẫu chuẩn để công cụ tổng hợp suy ra block RAM hoặc LUTRAM có đọc đồng bộ (Đoạn mã~\ref{lst:spm_ram}):
+\begin{itemize}
+  \item khi \sig{i_en = 1} và \sig{i_we = 1}, các byte có \sig{i_be} bằng 1 được ghi (cả word khi \sig{BE = 0});
+  \item khi \sig{i_en = 1} và \sig{i_we = 0}, thanh ghi đầu ra \sig{o_rdata} nạp word ở địa chỉ \sig{i_addr};
+  \item ở mọi chu kỳ khác, \sig{o_rdata} giữ nguyên giá trị.
+\end{itemize}
+RAM không có reset. Buffer BIAS chỉ sâu 4 word mỗi sub-bank nên thực tế sẽ thành register file, nhưng vẫn dùng cùng mẫu này để giữ độ trễ đọc 1 chu kỳ.
+
+\begin{lstlisting}[caption={Thân của \sig{gemm_spm_ram.sv}},label={lst:spm_ram}]
+logic [31:0] mem [DEPTH];
+
+always_ff @(posedge clk) begin
+  if (i_en) begin
+    if (i_we) begin
+      for (int e = 0; e < 4; e++)
+        if (!BE || i_be[e]) mem[i_addr][8*e +: 8] <= i_wdata[8*e +: 8];
+    end else begin
+      o_rdata <= mem[i_addr];
+    end
+  end
+end
+\end{lstlisting}
+
+\subsubsection{Chọn bên truy cập và đường dữ liệu ra (\sig{gemm_spm_a.sv}, \sig{gemm_spm_b.sv}, \sig{gemm_spm_bias.sv})}
+
+Ba buffer A, B, BIAS có cùng cấu trúc: DMA ghi, phía tính đọc. Mỗi module dựng $2 \times N_S$ sub-bank bằng hai vòng \sig{generate} (bank $b$, sub-bank $s$). Mỗi sub-bank có hai tín hiệu chọn:
+\begin{itemize}
+  \item \sig{dma_sel}: lệnh ghi DMA vào buffer này, bank $b$, và các bit chọn sub-bank của địa chỉ bằng $s$;
+  \item \sig{cmp_sel}: lệnh đọc phía tính và \sig{i_comp_bank} $= b$. Mọi sub-bank của bank được chọn đều đọc.
+\end{itemize}
+RAM được bật khi \sig{dma_sel | cmp_sel}. Địa chỉ và lệnh ghi lấy từ DMA nếu \sig{dma_sel = 1}, ngược lại lấy từ phía tính (Đoạn mã~\ref{lst:spm_a}). Khi hai bên cùng chọn một sub-bank, DMA thắng: word được ghi, còn sub-bank đó không được đọc trong chu kỳ này. Trường hợp này chỉ xảy ra khi Main FSM lập lịch sai, vì Main FSM luôn cấp hai bank khác nhau cho hai phía. Mux không cần tín hiệu pha: quyền truy cập do bank quyết định.
+
+\begin{lstlisting}[caption={Mux cổng và đường dữ liệu ra trong \sig{gemm_spm_a.sv}},label={lst:spm_a}]
+assign dma_addr = {i_dw_addr[7:6], i_dw_addr[2:0]};
+assign cmp_addr = {i_rd_row[4:3], i_rd_k[4:2]};
+...                                     // inside g_bank[b] / g_sub[s]
+assign dma_sel = i_dw_valid && (i_dw_bank == 1'(b)) && (i_dw_addr[5:3] == 3'(s));
+assign cmp_sel = i_rd_en && (i_comp_bank == 1'(b));
+gemm_spm_ram #(.DEPTH(32), .BE(1'b0)) u_ram (
+  .i_en (dma_sel || cmp_sel), .i_we (dma_sel),
+  .i_addr (dma_sel ? dma_addr : cmp_addr), ... );
+...
+always_ff @(posedge clk) begin          // output select, no reset
+  bank_q <= i_comp_bank;
+  byte_q <= i_rd_k[1:0];
+end
+always_comb
+  for (int r = 0; r < NS; r++)
+    o_rd_data[8*r +: 8] = rdata[bank_q][r][8*byte_q +: 8];
+\end{lstlisting}
+
+Dữ liệu đọc ra ở chu kỳ sau lệnh, nên các thông tin chọn dữ liệu ra cũng phải được giữ lại một chu kỳ. Mỗi module có một vài thanh ghi chọn:
+\begin{itemize}
+  \item A: \sig{bank_q} và \sig{byte_q} (giá trị $k[1{:}0]$ để chọn byte trong word);
+  \item B và BIAS: chỉ \sig{bank_q};
+  \item C: \sig{bank_q} và \sig{sub_q} (sub-bank của word DMA đọc).
+\end{itemize}
+Các thanh ghi này được nạp ở mọi chu kỳ và không có reset; giá trị chỉ có nghĩa ở chu kỳ ngay sau một lệnh đọc. Đường từ thanh ghi tới cổng ra chỉ gồm: thanh ghi đầu ra RAM $\rightarrow$ mux bank $\rightarrow$ mux byte hoặc lane. Không có đường tổ hợp từ \sig{*_rd_en} hay địa chỉ tới dữ liệu ra.
+
+Ở chu kỳ không có lệnh đọc, cổng ra vẫn hiển thị nội dung cũ của thanh ghi đầu ra RAM, ghép theo giá trị mới của các thanh ghi chọn. Đặc tả cho phép cổng ra mang giá trị tùy ý ở các chu kỳ này. Bên nhận chỉ dùng dữ liệu ở chu kỳ ngay sau lệnh đọc.
+
+Hai buffer còn lại chỉ khác ở ánh xạ:
+\begin{itemize}
+  \item \sig{gemm_spm_b}: DMA chọn sub-bank \sig{i_dw_addr[0]}, địa chỉ cục bộ \sig{i_dw_addr[7:1]}; phía tính đọc \texttt{\{i\_rd\_k, i\_rd\_col[4:3]\}}. Đầu ra là \texttt{\{rdata[bank\_q][1], rdata[bank\_q][0]\}}.
+  \item \sig{gemm_spm_bias}: DMA chọn sub-bank \sig{i_dw_addr[2:0]}, địa chỉ cục bộ \sig{i_dw_addr[4:3]}; mọi sub-bank đọc địa chỉ \sig{i_rd_col[4:3]}. Lane $c$ của đầu ra là sub-bank $c$.
+\end{itemize}
+
+\subsubsection{Buffer C (\sig{gemm_spm_c.sv})}
+
+Ở buffer C, phía tính ghi còn DMA đọc. Module có thêm một khối tổ hợp đặt cho từng sub-bank $s$ ba giá trị: word ghi \sig{cmp_wdata[s]}, byte enable \sig{cmp_be[s]} và địa chỉ \sig{cmp_addr[s]} (Đoạn mã~\ref{lst:spm_c}):
+\begin{itemize}
+  \item \sig{INT32}: sub-bank $s$ nhận lane $s$, byte enable \texttt{\{4\{mask[s]\}\}}, địa chỉ \texttt{\{i, j0[4:3]\}}.
+  \item \sig{INT8}: sub-bank $s$ nhận word $w = s[0]$ (bit \sig{[32w +: 32]} của dữ liệu) tại địa chỉ $i$. Byte enable bằng \sig{mask[4w +: 4]} nếu $s[2{:}1] = j_0[4{:}3]$, ngược lại bằng 0.
+\end{itemize}
+Tín hiệu \sig{cmp_sel} của sub-bank $s$ chỉ bằng 1 khi \sig{cmp_be[s]} khác 0. Nhờ vậy:
+\begin{itemize}
+  \item một lệnh ghi \sig{INT8} chỉ bật đúng hai sub-bank;
+  \item một phần tử có mặt nạ bằng 0 không bật sub-bank tương ứng, nên DMA vẫn có thể đọc sub-bank đó trong cùng chu kỳ.
+\end{itemize}
+Byte có byte enable bằng 0 giữ nguyên giá trị cũ; đây chính là cơ chế chặn ghi các cột thừa khi $N$ không là bội của 8.
+
+\begin{lstlisting}[caption={Ghép đoạn hàng vào từng sub-bank và mux cổng trong \sig{gemm_spm_c.sv}},label={lst:spm_c}]
+for (int s = 0; s < NS; s++) begin
+  if (!i_wr_fmt) begin                  // INT32: lane s, whole word
+    cmp_wdata[s] = i_wr_data[32*s +: 32];
+    cmp_be[s]    = {4{i_wr_mask[s]}};
+    cmp_addr[s]  = {i_wr_row, i_wr_col[4:3]};
+  end else begin                        // INT8: packed word w = s[0]
+    cmp_wdata[s] = i_wr_data[32*(s % 2) +: 32];
+    cmp_be[s]    = (2'(s / 2) == i_wr_col[4:3]) ? i_wr_mask[4*(s % 2) +: 4] : 4'h0;
+    cmp_addr[s]  = {2'b00, i_wr_row};
+  end
+end
+...                                     // inside g_bank[b] / g_sub[s]
+assign dma_sel = i_dr_valid && (i_dr_bank == 1'(b)) && (i_dr_addr[2:0] == 3'(s));
+assign cmp_sel = i_wr_en && (i_comp_bank == 1'(b)) && (|cmp_be[s]);
+gemm_spm_ram #(.DEPTH(128), .BE(1'b1)) u_ram (
+  .i_en (dma_sel || cmp_sel), .i_we (!dma_sel), .i_be (cmp_be[s]),
+  .i_addr (dma_sel ? dma_addr : cmp_addr[s]), ... );
+\end{lstlisting}
+
+Ở đây DMA là bên đọc, nên \sig{i_we = !dma_sel}: khi hai bên cùng chọn một sub-bank, RAM đọc cho DMA và lệnh ghi của VPU vào sub-bank đó bị bỏ. Đầu ra \sig{o_dr_rdata} = \sig{rdata[bank_q][sub_q]}, với \sig{bank_q} và \sig{sub_q} chốt từ \sig{i_dr_bank} và \sig{i_dr_addr[2:0]}.
+
+\subsubsection[Logic đỉnh, reset và assertion trong RTL]{Logic đỉnh, reset và assertion trong RTL (\sig{gemm_local_sram.sv})}
+
+Module đỉnh có ba phần:
+\begin{itemize}
+  \item \textbf{Giải mã:} \sig{dw_a}, \sig{dw_b}, \sig{dw_bias} bằng \sig{i_dw_valid} và \sig{i_dw_buf} bằng 0, 1, 2. Giá trị \sig{i_dw_buf = 3} không ghi vào đâu.
+  \item \textbf{Không có backpressure:} \sig{o_dw_ready = o_dr_ready = 1}.
+  \item \textbf{\sig{o_dr_rvalid}:} flip-flop trạng thái duy nhất của khối. Thanh ghi có reset bất đồng bộ; \sig{i_soft_clr} có ưu tiên tiếp theo; ngược lại nó nhận \sig{i_dr_valid} của chu kỳ trước (Đoạn mã~\ref{lst:spm_rv}).
+\end{itemize}
+Khối \sig{generate} gọi \texttt{\$error} khi \sig{P} $\ne 8$, vì ánh xạ sub-bank trong bốn module buffer chỉ được viết cho $P = 8$.
+
+\begin{lstlisting}[caption={Thanh ghi \sig{o_dr_rvalid} trong \sig{gemm_local_sram.sv}},label={lst:spm_rv}]
+always_ff @(posedge clk or negedge rst_n) begin
+  if (!rst_n)          o_dr_rvalid <= 1'b0;
+  else if (i_soft_clr) o_dr_rvalid <= 1'b0;
+  else                 o_dr_rvalid <= i_dr_valid;
+end
+\end{lstlisting}
+
+Thanh ghi của khối được chia thành hai nhóm:
+\begin{itemize}
+  \item \textbf{Có \sig{rst_n} bất đồng bộ và \sig{i_soft_clr} đồng bộ:} chỉ \sig{o_dr_rvalid}. Reset và xóa mềm hủy phản hồi của lệnh đọc đang chờ, nên DMA không nhận một word không mong đợi sau khi lượt chạy bị hủy.
+  \item \textbf{Không có reset:} nội dung RAM, thanh ghi đầu ra RAM và 9 bit thanh ghi chọn. Nội dung RAM sau reset không xác định, và DMA luôn nạp lại dữ liệu trước khi phía tính đọc.
+\end{itemize}
+
+Bảng~\ref{tab:spm_res} tổng hợp tài nguyên đếm trực tiếp từ RTL.
+
+\begin{table}[htbp]
+\centering
+\caption{Tài nguyên của \sig{gemm_local_sram} đếm từ RTL}
+\label{tab:spm_res}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.42} L{0.58}@{}}
+\toprule
+\textbf{Hạng mục} & \textbf{Số lượng} \\
+\midrule
+RAM một cổng & A: $16 \times (32 \times 32)$, B: $4 \times (128 \times 32)$, BIAS: $16 \times (4 \times 32)$, C: $16 \times (128 \times 32)$ có byte enable; tổng 52 RAM, $100\,352$ bit \\
+Thanh ghi đầu ra RAM & $52 \times 32 = 1664$ bit (thuộc mẫu RAM) \\
+Thanh ghi chọn (không reset) & A: 3 bit, B: 1 bit, BIAS: 1 bit, C: 4 bit \\
+Flip-flop có reset & 1 (\sig{o_dr_rvalid}) \\
+Mux ra & A: 8 lane $\times$ (2:1 bank, 4:1 byte) 8 bit; B: 2:1 trên 64 bit; BIAS: 2:1 trên 256 bit; C: 16:1 trên 32 bit \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Phần mã chỉ dùng cho mô phỏng (\sig{`ifndef SYNTHESIS}) chứa tám assertion viết theo sáu yêu cầu của đặc tả:
+\begin{itemize}
+  \item AS-01: lệnh ghi DMA có \sig{i_dw_buf} $\ne 3$ và địa chỉ trong miền của buffer (A, B $< 256$; BIAS $< 32$);
+  \item AS-02: khi \sig{i_comp_active = 1}, DMA và phía tính không gặp nhau. Assertion được tách làm hai: mức sub-bank (\sig{conflict_sub}: một sub-bank có \sig{dma_sel} và \sig{cmp_sel} cùng bằng 1) và mức bank (\sig{conflict_bank}: lệnh DMA vào đúng bank phía tính đang dùng của buffer đó). Riêng BIAS chỉ bị tính khi VPU đang đọc \textit{bias}, vì khi tắt hậu xử lý Main FSM được phép nạp \textit{bias} của lượt sau vào bank này;
+  \item AS-03: mọi lệnh phía tính chỉ xuất hiện khi \sig{i_comp_active = 1};
+  \item AS-04: hàng đầu và cột đầu của các truy cập phía tính là bội của 8;
+  \item AS-05: \sig{ready} luôn bằng 1 và \sig{o_dr_rvalid} bằng lệnh đọc được nhận (không bị xóa mềm) ở chu kỳ trước;
+  \item AS-06: lệnh ghi \sig{INT8} có \sig{i_c_wr_data[255:64] = 0}.
+\end{itemize}
+
+\subsection{Kịch bản kiểm thử, kết quả mô phỏng và phân tích waveform}
+\label{sec:spm_verify}
+
+\subsubsection{Kiến trúc testbench và SVA checker}
+
+Khối không có lịch hoạt động riêng: mọi hành vi đều do lệnh ở các cổng quyết định. Vì vậy mỗi kịch bản được mô tả bằng một chuỗi lệnh theo từng chu kỳ, và giá trị kỳ vọng được tính bằng Python:
+\begin{itemize}
+  \item Mô hình chu kỳ (lớp \sig{SramCycle} trong \path{model/gemm_sram_model.py}) mô phỏng từng sub-bank như một RAM một cổng có thanh ghi đầu ra, cùng mux cổng (DMA thắng), các thanh ghi chọn và thanh ghi \sig{o_dr_rvalid}. Byte chưa từng được ghi, và lane đọc bị mất sub-bank vào tay DMA, được đánh dấu là chưa biết.
+  \item Bộ sinh \path{model/gen/gen_local_sram_tc.py} tạo chuỗi lệnh và ghi ra thư mục \path{src/tc/unit/local_sram/<TC>/}. Bộ sinh còn giữ một bản sao logic của các buffer, không qua ánh xạ sub-bank. Mọi giá trị đã biết của mô hình chu kỳ phải bằng bản sao này. Bộ sinh từ chối chuỗi lệnh vi phạm AS-01, AS-03, AS-04, AS-06, hoặc đổi bank phía tính khi \sig{i_comp_active = 1}.
+\end{itemize}
+Mỗi thư mục gồm \sig{stim.txt} (một dòng một chu kỳ, 30 trường lệnh) và \sig{exp.txt} (một dòng một chu kỳ: giá trị kỳ vọng cùng mặt nạ các lane hoặc byte đã biết của bốn cổng ra). Testbench không tự tính giá trị mà chỉ so sánh với hai file này.
+
+Testbench \path{src/tb/unit/local_sram/} được tách theo cùng cấu trúc với testbench của các khối khác (Bảng~\ref{tab:spm_tb_files}). Khối là bộ nhớ nên testbench không cần mô hình bus (BFM).
+
+\begin{table}[htbp]
+\centering
+\caption{Cấu trúc testbench của Scratchpad Memory}
+\label{tab:spm_tb_files}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.33} L{0.67}@{}}
+\toprule
+\textbf{File} & \textbf{Nội dung} \\
+\midrule
+\sig{tb_gemm_local_sram.sv} & DUT, clock 10 ns, trình tự chính (reset $\rightarrow$ \sig{run_tc()} $\rightarrow$ tổng kết), watchdog. \\
+\sig{env/spm_tb_types.svh} & Bộ đếm lượt kiểm tra và lỗi, hàm ghi log và so sánh, kiểu dữ liệu một dòng lệnh và một dòng kỳ vọng. \\
+\sig{env/spm_tb_data.svh} & Đọc \sig{stim.txt} và \sig{exp.txt} vào hai hàng đợi. \\
+\sig{api/spm_tb_driver.svh} & Reset ban đầu và \sig{run_stim}: đặt lệnh của chu kỳ $n$ ở cạnh xuống; kiểm tra reset bất đồng bộ khi dòng lệnh có \sig{rst = 1}. \\
+\sig{api/spm_tb_scoreboard.svh} & So sánh cổng ra của chu kỳ $n$ với dòng $n$ của \sig{exp.txt} ở cạnh lên kết thúc chu kỳ. \\
+\sig{sva/spm_sva_checker.sv} & Module SVA chỉ nối vào cổng của DUT, kèm \sig{spm_sva_trackers.svh} (điều kiện xung đột, trạng thái chu kỳ trước, bộ đếm coverage) và \sig{spm_sva_rules.svh} (assertion, cover property). \\
+\sig{default_tc/tc.sv} & Chạy toàn bộ chuỗi lệnh; dùng cho các kịch bản ngẫu nhiên. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Scoreboard kiểm tra từng chu kỳ:
+\begin{itemize}
+  \item \sig{o_dw_ready} và \sig{o_dr_ready} bằng 1;
+  \item \sig{o_dr_rvalid} bằng giá trị kỳ vọng: 1 đúng một chu kỳ sau mỗi lệnh đọc được nhận, 0 sau xóa mềm và trong reset;
+  \item khi \sig{o_dr_rvalid = 1}: \sig{o_dr_rdata} trên các byte đã biết;
+  \item một chu kỳ sau mỗi lệnh đọc A, B, BIAS: dữ liệu trên các lane đã biết;
+  \item khi \sig{rst_n} xuống giữa chu kỳ, \sig{o_dr_rvalid} phải bằng 0 sau 1 ns, không chờ cạnh clock.
+\end{itemize}
+Các lệnh ghi (DMA, đoạn hàng C, byte enable, lệnh ghi bị mất) được kiểm tra gián tiếp qua các lệnh đọc sau đó của cùng word. So sánh dùng toán tử \sig{===}, nên một lane đã biết mà mang giá trị \sig{X} sẽ bị báo lỗi trên QuestaSim. Verilator mô phỏng 2 trạng thái nên không có kiểm tra này.
+
+SVA checker (Bảng~\ref{tab:spm_sva}) lặp lại sáu assertion của đặc tả từ bên ngoài DUT và thêm ba quy tắc giao diện. Lỗi của RTL assertion chỉ được in ra log. Lỗi của checker được đếm vào biến \sig{sva_errors}; biến này được cộng vào tổng lỗi, nên làm kịch bản FAIL trên cả hai trình mô phỏng. Riêng AS-02 được so với cờ \sig{xc} trong \sig{stim.txt}: cờ này đánh dấu các chu kỳ cố ý tạo xung đột của kịch bản \sig{TC_SPM_008}. Xung đột ở chu kỳ không có cờ, hoặc cờ mà không có xung đột, đều là lỗi.
+
+\begin{table}[htbp]
+\centering
+\caption{Assertion và cover property của SVA checker}
+\label{tab:spm_sva}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.12} L{0.70} L{0.18}@{}}
+\toprule
+\textbf{Mã} & \textbf{Nội dung} & \textbf{Kiểm tra} \\
+\midrule
+AS-01 & Lệnh ghi DMA: \sig{i_dw_buf} $\ne 3$, địa chỉ trong miền của buffer. & Chuỗi lệnh \\
+AS-02 & (\sig{i_comp_active} $\wedge$ xung đột mức bank hoặc sub-bank) bằng cờ \sig{xc}. & Chuỗi lệnh \\
+AS-03 & Lệnh phía tính $\Rightarrow$ \sig{i_comp_active = 1}. & Chuỗi lệnh \\
+AS-04 & \sig{i_a_rd_row}, \sig{i_b_rd_col}, \sig{i_bias_rd_col}, \sig{i_c_wr_col} là bội của 8 khi có lệnh. & Chuỗi lệnh \\
+AS-05 & \sig{ready} bằng 1; \sig{o_dr_rvalid} bằng lệnh đọc được nhận ở chu kỳ trước. & DUT \\
+AS-06 & Ghi \sig{INT8} $\Rightarrow$ \sig{i_c_wr_data[255:64] = 0}. & Chuỗi lệnh \\
+BB-01 & Không có \sig{X} trên \sig{o_dw_ready}, \sig{o_dr_ready}, \sig{o_dr_rvalid}. & DUT \\
+BB-02 & Bank phía tính không đổi khi \sig{i_comp_active} giữ bằng 1. & Chuỗi lệnh \\
+BB-03 & \sig{o_dr_rvalid = 0} ở mọi cạnh lên trong reset. & DUT \\
+Cover & Cả sáu cổng hoạt động cùng chu kỳ; xung đột chung sub-bank; xóa mềm cùng lệnh đọc DMA. & -- \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\subsubsection{Tổng hợp kịch bản kiểm thử và functional coverage}
+
+Bộ kiểm thử gồm 9 kịch bản có hướng (\sig{TC_SPM_001} -- \sig{TC_SPM_009}) và 3 kịch bản ngẫu nhiên (\sig{random_s101} -- \sig{random_s103}). Mỗi kịch bản ngẫu nhiên bắt đầu bằng việc nạp đầy A, B, BIAS, C của cả hai bank, sau đó chạy khoảng 2000 chu kỳ lệnh hợp lệ:
+\begin{itemize}
+  \item các pha dài $5 \dots 150$ chu kỳ; bank phía tính của bốn buffer được chọn ngẫu nhiên và chỉ đổi ở chu kỳ nghỉ giữa hai pha;
+  \item 80\% số pha là pha tính; mỗi cổng có lệnh với xác suất 60 -- 70\% mỗi chu kỳ;
+  \item ghi C \sig{INT32} hoặc \sig{INT8}, mặt nạ đầy, thiếu hoặc bằng 0;
+  \item xóa mềm với xác suất 2\% mỗi chu kỳ, thỉnh thoảng có reset dài 1 -- 3 chu kỳ.
+\end{itemize}
+Mỗi kịch bản có hướng kết thúc bằng các lệnh kiểm tra bộ đếm coverage, để chắc chắn kịch bản đã đi qua đúng tình huống cần kiểm tra. Cả 12 kịch bản đạt PASS trên QuestaSim 2021.2 và trên Verilator 5.020, với cùng số lượt kiểm tra trên hai trình mô phỏng (Bảng~\ref{tab:spm_tc_summary}). Không kịch bản nào có lỗi SVA checker. Log chỉ có 13 thông báo AS-02 của RTL, đều nằm trong \sig{TC_SPM_008} như dự kiến.
+
+\begingroup\footnotesize
+\begin{longtable}{@{}L{0.16} L{0.52} R{0.09} R{0.10} L{0.13}@{}}
+\caption{Tổng hợp kịch bản và kết quả kiểm thử \sig{gemm_local_sram}}
+\label{tab:spm_tc_summary} \\
+\toprule
+\textbf{Kịch bản} & \textbf{Nội dung} & \textbf{Số chu kỳ} & \textbf{Số lượt kiểm tra} & \textbf{Kết quả} \\
+\midrule
+\endfirsthead
+\caption[]{Tổng hợp kịch bản và kết quả kiểm thử \sig{gemm_local_sram} (tiếp theo)} \\
+\toprule
+\textbf{Kịch bản} & \textbf{Nội dung} & \textbf{Số chu kỳ} & \textbf{Số lượt kiểm tra} & \textbf{Kết quả} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\sig{TC_SPM_001} & Luồng cơ bản trên bank 0: DMA nạp A, B ($8 \times 8$) và BIAS; 8 lần đọc A/B, 1 lần đọc BIAS, 8 đoạn hàng \sig{INT32}; DMA đọc lại 64 word của C. & 118 & 258 & PASS \\
+\sig{TC_SPM_002} & Toàn bộ A, B, BIAS: DMA ghi 256 + 256 + 32 word của cả hai bank; phía tính đọc mọi $(i_0, k)$, $(k, j_0)$, $j_0$ của bank 0 rồi bank 1. & 1350 & 3232 & PASS \\
+\sig{TC_SPM_003} & Toàn bộ C dạng \sig{INT32}: ghi 128 đoạn hàng mỗi bank, DMA đọc lại 1024 word; cả hai bank. & 2310 & 4625 & PASS \\
+\sig{TC_SPM_004} & Byte enable của C: đoạn hàng \sig{INT8} với mặt nạ ngẫu nhiên và mặt nạ biên (\sig{00}, \sig{ff}, \sig{0f}, \sig{f0}, \sig{01}, \sig{80}) trên nền \sig{INT32}; \sig{INT32} mặt nạ thiếu và bằng 0. & 1765 & 3535 & PASS \\
+\sig{TC_SPM_005} & Ping-pong: $2 \times 544$ chu kỳ cả sáu cổng cùng hoạt động, phía tính trên bank $b$, DMA trên bank $1 - b$, rồi đổi bank. & 1764 & 6794 & PASS \\
+\sig{TC_SPM_006} & Đọc ngay sau ghi: DMA ghi ở $t$, phía tính đọc cùng word ở $t + 1$; hai lần ghi liên tiếp; thanh ghi chọn đổi mỗi chu kỳ; đổi bank ngay sau lệnh đọc; ghi C ở $t$, DMA đọc ở $t + 1$. & 1359 & 2913 & PASS \\
+\sig{TC_SPM_007} & Dùng chung bank hợp lệ: DMA ghi BIAS vào bank phía tính khi VPU không đọc \textit{bias}; DMA ghi A bank 1 khi B tính trên bank 1 và ngược lại. & 1285 & 2956 & PASS \\
+\sig{TC_SPM_008} & Xung đột cố ý trong pha tính: 8 chu kỳ, 5 chu kỳ chung sub-bank và 3 chu kỳ chỉ chung bank; đọc lại để kiểm tra DMA thắng. & 702 & 1414 & PASS \\
+\sig{TC_SPM_009} & Xóa mềm cùng lệnh đọc DMA (6 vị trí), không có lệnh đọc, và trong lúc phía tính đọc; reset khi \sig{o_dr_rvalid = 1} và khi có lệnh đọc. & 616 & 1388 & PASS \\
+\sig{random_s101} & Lệnh ngẫu nhiên hợp lệ, 1 lần reset. & 3365 & 9391 & PASS \\
+\sig{random_s102} & Lệnh ngẫu nhiên hợp lệ, 4 lần reset. & 3380 & 9415 & PASS \\
+\sig{random_s103} & Lệnh ngẫu nhiên hợp lệ, không reset. & 3407 & 9902 & PASS \\
+\midrule
+Tổng & 12 kịch bản $\times$ 2 trình mô phỏng & 21421 & 55823 & 24/24 PASS \\
+\end{longtable}
+\endgroup
+
+Các bộ đếm coverage trong SVA checker được in ở cuối mỗi kịch bản. Bảng~\ref{tab:spm_cov_summary} cộng các bộ đếm này trên cả 12 kịch bản; số đếm theo bank được ghi dạng bank 0 / bank 1.
+
+\begin{table}[htbp]
+\centering
+\caption{Tổng hợp coverage trên 12 kịch bản}
+\label{tab:spm_cov_summary}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.42} L{0.22} L{0.36}@{}}
+\toprule
+\textbf{Hạng mục} & \textbf{Số lần} & \textbf{Ghi chú} \\
+\midrule
+DMA ghi A / B / BIAS & 3333/2347, 2893/2544, 970/734 & Tổng 12821 word. \\
+DMA đọc C & 4381/4032 & 8328 phản hồi được so; 79 bị xóa mềm cùng chu kỳ, 6 bị hủy bởi reset. \\
+Phía tính đọc A / B / BIAS & 2212/2855, 2740/2187, 1418/1523 & Đều được so từng lane. \\
+Ghi C \sig{INT32} / \sig{INT8} & 2237/1004, 1139/1441 & Mặt nạ thiếu: 932; mặt nạ bằng 0: 582. \\
+Cả sáu cổng cùng chu kỳ & 1350 & 1088 trong \sig{TC_SPM_005}. \\
+DMA ghi BIAS vào bank phía tính khi không đọc \textit{bias} & 206 & Trường hợp ngoại lệ hợp lệ của AS-02. \\
+Đọc ngay sau ghi cùng bank: A/B/BIAS, C & 49, 19 & Dữ liệu mới thấy ở chu kỳ $t + 1$. \\
+Xung đột / chung sub-bank & 8 / 5 & Chỉ trong \sig{TC_SPM_008}. \\
+Xóa mềm cùng lệnh đọc / khi \sig{o_dr_rvalid = 1} & 79 / 77 & \\
+Reset / reset khi \sig{o_dr_rvalid = 1} & 7 / 6 & Giữa chu kỳ, bất đồng bộ. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Ngoài mô phỏng, khối còn được kiểm tra thêm hai cách:
+\begin{itemize}
+  \item \sig{verilator --lint-only -Wall} trên \sig{gemm_local_sram} cho 0 cảnh báo.
+  \item Elaboration với \sig{P = 4} bị dừng bởi đúng thông báo \texttt{\$error} của module đỉnh.
+\end{itemize}
+
+\subsubsection{Kiểm tra khả năng phát hiện lỗi của testbench}
+
+Để biết testbench có bắt được lỗi thiết kế hay không, mười lỗi được cài thủ công vào RTL, mỗi lần một lỗi, rồi chạy lại toàn bộ 12 kịch bản trên QuestaSim (Bảng~\ref{tab:spm_mut}). Cả mười lỗi đều làm ít nhất một kịch bản FAIL. Sau mỗi lần chạy, RTL được trả về bản gốc.
+
+\begingroup\footnotesize
+\begin{longtable}{@{}L{0.08} L{0.40} L{0.12} L{0.40}@{}}
+\caption{Lỗi cài vào RTL và kết quả chạy lại bộ kiểm thử}
+\label{tab:spm_mut} \\
+\toprule
+\textbf{STT} & \textbf{Lỗi cài vào} & \textbf{Kịch bản FAIL} & \textbf{Kịch bản phát hiện} \\
+\midrule
+\endfirsthead
+\caption[]{Lỗi cài vào RTL và kết quả chạy lại bộ kiểm thử (tiếp theo)} \\
+\toprule
+\textbf{STT} & \textbf{Lỗi cài vào} & \textbf{Kịch bản FAIL} & \textbf{Kịch bản phát hiện} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+1 & \sig{gemm_spm_a}: chọn byte đảo, dùng $3 - k[1{:}0]$. & 10/12 & \sig{TC_SPM_001}, \sig{002}, \sig{005} -- \sig{009}, 3 kịch bản ngẫu nhiên. \\
+2 & \sig{gemm_spm_a}: mux ra dùng trực tiếp \sig{i_comp_bank}, không qua \sig{bank_q}. & 4/12 & \sig{TC_SPM_006}, 3 kịch bản ngẫu nhiên. \\
+3 & \sig{gemm_spm_b}: đổi chỗ hai nửa lane (sub-bank 0 và 1). & 9/12 & \sig{TC_SPM_001}, \sig{002}, \sig{005} -- \sig{008}, 3 kịch bản ngẫu nhiên. \\
+4 & \sig{gemm_spm_c}: ghi \sig{INT8} lấy nhầm word ($1 - w$). & 6/12 & \sig{TC_SPM_004}, \sig{006}, \sig{008}, 3 kịch bản ngẫu nhiên. \\
+5 & \sig{gemm_spm_c}: ghi \sig{INT8} bỏ điều kiện $s[2{:}1] = j_0[4{:}3]$. & 5/12 & \sig{TC_SPM_004}, \sig{006}, 3 kịch bản ngẫu nhiên. \\
+6 & \sig{gemm_spm_c}: mux cổng cho phía tính thắng. & 1/12 & \sig{TC_SPM_008}. \\
+7 & Đỉnh: \sig{o_dr_rvalid} không bị xóa bởi \sig{i_soft_clr}. & 4/12 & \sig{TC_SPM_009}, 3 kịch bản ngẫu nhiên. \\
+8 & \sig{gemm_spm_bias}: địa chỉ cục bộ của DMA lấy $a[1{:}0]$ thay vì $a[4{:}3]$. & 10/12 & \sig{TC_SPM_001}, \sig{002}, \sig{005} -- \sig{009}, 3 kịch bản ngẫu nhiên. \\
+9 & \sig{gemm_spm_c}: ghi \sig{INT32} bỏ qua mặt nạ. & 4/12 & \sig{TC_SPM_004}, 3 kịch bản ngẫu nhiên. \\
+10 & Đỉnh: reset của \sig{o_dr_rvalid} là reset đồng bộ. & 2/12 & \sig{TC_SPM_009}, \sig{random_s102}. \\
+\end{longtable}
+\endgroup
+
+Ba lỗi chỉ lộ ra ở rất ít kịch bản:
+\begin{itemize}
+  \item Lỗi 6 chỉ bị \sig{TC_SPM_008} phát hiện, vì kịch bản ngẫu nhiên chỉ sinh lệnh hợp lệ, không bao giờ có xung đột.
+  \item Lỗi 10 chỉ bị phát hiện khi reset xuống trong lúc \sig{o_dr_rvalid = 1}: testbench kiểm tra \sig{o_dr_rvalid} ngay sau khi \sig{rst_n} xuống, trước cạnh clock kế tiếp.
+  \item Lỗi 2 chỉ lộ ra khi bank phía tính đổi ngay chu kỳ sau một lệnh đọc. Trong các kịch bản có hướng, chỉ \sig{TC_SPM_006} có tình huống này.
+\end{itemize}
+Như vậy các kịch bản có hướng \sig{TC_SPM_006}, \sig{TC_SPM_008} và \sig{TC_SPM_009} là cần thiết: chỉ chạy các lệnh đọc ghi thông thường thì không phát hiện được lỗi 6, và lỗi 2, 10 phụ thuộc vào việc kịch bản ngẫu nhiên có tình cờ đi qua đúng tình huống hay không.
+
+\subsubsection{Phân tích chi tiết waveform kiểm thử}
+
+Các hình dưới đây chụp từ cửa sổ Wave của QuestaSim:
+\begin{itemize}
+  \item Clock có chu kỳ 10 ns, cạnh lên tại $5, 15, 25, \dots$ ns.
+  \item Sau 3 chu kỳ reset ban đầu, testbench đặt lệnh của dòng $n$ trong \sig{stim.txt} ở cạnh xuống $40 + 10n$ ns; DUT lấy mẫu ở cạnh lên $45 + 10n$ ns. Gọi khoảng $[35 + 10n,\ 45 + 10n]$ ns là chu kỳ $n$.
+  \item Lệnh đọc ở chu kỳ $n$ cho dữ liệu ở chu kỳ $n + 1$, tức khoảng $[45 + 10n,\ 55 + 10n]$ ns.
+  \item Mỗi con trỏ (đường đỏ, có tên ở dưới hình) đặt tại cạnh lên mở đầu chu kỳ của sự kiện.
+\end{itemize}
+
+\Needspace{12\baselineskip}
+\paragraph{1) Đọc phía tính và ghi đoạn hàng C (\sig{TC_SPM_001}, chu kỳ 42 -- 51):}
+Ở chu kỳ 42 (con trỏ \texttt{rd k=0}, 455 ns), Main FSM bật \sig{i_comp_active} và cả bốn cổng phía tính có lệnh trên bank 0: đọc A $(i_0 = 0, k = 0)$, đọc B $(k = 0, j_0 = 0)$, đọc BIAS $(j_0 = 0)$ và ghi đoạn hàng \sig{INT32} $i = 0$ với mặt nạ \sig{ff} (Hình~\ref{fig:spm_wave_comp}).
+\begin{itemize}
+  \item Ở chu kỳ 43 (con trỏ \texttt{data k=0}, 465 ns), \sig{o_a_rd_data} = \sig{bf56fd15c16dc070}. Lane 0 = \sig{70} là byte 0 của word A số 0, mà DMA đã ghi là \sig{96206470}; lane 1 = \sig{c0} là byte 0 của word số 8 (hàng 1), mà DMA đã ghi là \sig{5cc9a1c0}.
+  \item \sig{o_b_rd_data} = \sig{2b98cca7a0afebfa}: nửa thấp là word B số 0 (\sig{a0afebfa}, sub-bank 0), nửa cao là word B số 1 (\sig{2b98cca7}, sub-bank 1).
+  \item \sig{u_a.byte_q} bằng $k[1{:}0]$ của lệnh trước: $0, 1, 2, 3, 0, \dots$ Bốn lệnh $k = 0 \dots 3$ đọc cùng địa chỉ cục bộ ($k_w = 0$), chỉ byte được chọn thay đổi; lệnh $k = 4$ chuyển sang $k_w = 1$.
+  \item \sig{o_bias_rd_data} xuất hiện ở chu kỳ 43 và giữ nguyên ở các chu kỳ sau, vì không có lệnh đọc BIAS mới nên thanh ghi đầu ra RAM không đổi.
+  \item Tám đoạn hàng $i = 0 \dots 7$ được ghi trong các chu kỳ 42 -- 49 và được DMA đọc lại ở Hình~\ref{fig:spm_wave_dr}.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/tc001_comp.png}
+\caption{Waveform \sig{TC_SPM_001}: bốn cổng phía tính cùng hoạt động, dữ liệu đọc ra sau một chu kỳ}
+\label{fig:spm_wave_comp}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{2) DMA đọc buffer C (\sig{TC_SPM_001}, chu kỳ 50 -- 62):}
+Từ chu kỳ 52 (con trỏ \texttt{rd a=0}, 555 ns), DMA đọc liên tiếp các word $0 \dots 7$ của bank 0, rồi các word 32, 33, 34 (Hình~\ref{fig:spm_wave_dr}).
+\begin{itemize}
+  \item \sig{o_dr_rvalid} lên 1 từ chu kỳ 53 (con trỏ \texttt{rvalid}, 565 ns) và giữ 1 trong suốt chuỗi đọc: mỗi chu kỳ nhận một lệnh và trả một word, không có chu kỳ chờ.
+  \item \sig{u_c.sub_q} bằng \sig{i_dr_addr[2:0]} của chu kỳ trước, chọn sub-bank có word cần trả.
+  \item Word 0 = \sig{78b91f8a} và word 1 = \sig{616a96ed} chính là lane 0 và lane 1 của đoạn hàng $i = 0$ ghi ở chu kỳ 42 (dữ liệu \sig{...616a96ed78b91f8a}).
+  \item Word 32 (con trỏ \texttt{rd a=32}, 635 ns) có $\{i, j\} = \{1, 0\}$: nằm ở sub-bank 0, địa chỉ cục bộ 4, và là lane 0 của đoạn hàng $i = 1$.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/tc001_dr.png}
+\caption{Waveform \sig{TC_SPM_001}: DMA đọc mỗi chu kỳ một word C, \sig{o_dr_rvalid} và dữ liệu ở chu kỳ sau}
+\label{fig:spm_wave_dr}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{3) Byte enable khi ghi \sig{INT8} (\sig{TC_SPM_004}, chu kỳ 127 -- 136):}
+Hình~\ref{fig:spm_wave_int8} hiển thị \sig{c_touch} (sub-bank bị chạm, tính trong phần assertion) và byte enable \sig{u_c.cmp_be[s]} của tám sub-bank.
+\begin{itemize}
+  \item Chu kỳ 127: đoạn hàng \sig{INT32} với mặt nạ \sig{ff}, cả tám sub-bank có byte enable \sig{f}.
+  \item Chu kỳ 128 (con trỏ \texttt{j0=0 m=00}, 1315 ns): đoạn hàng \sig{INT8} với mặt nạ 0, không sub-bank nào được bật.
+  \item Chu kỳ 129 ($j_0 = 8$, mặt nạ \sig{ff}): chỉ sub-bank $\{01, w\} = 2, 3$ có byte enable \sig{f}.
+  \item Chu kỳ 130 ($j_0 = 16$, mặt nạ \sig{0f}): sub-bank 4 có \sig{f}; sub-bank 5 (word 1, mặt nạ \sig{0}) không được bật.
+  \item Các chu kỳ 132 -- 136 có mặt nạ lẻ. Ví dụ ở chu kỳ 134 ($j_0 = 16$, mặt nạ \sig{5a}), sub-bank 4 nhận \sig{a} và sub-bank 5 nhận \sig{5}, đúng bằng \sig{mask[3:0]} và \sig{mask[7:4]}.
+\end{itemize}
+Sau phần ghi, DMA đọc lại 1024 word của bank 0 và 256 word của bank 1: byte có byte enable 0 phải giữ giá trị \sig{INT32} cũ.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/tc004_int8.png}
+\caption{Waveform \sig{TC_SPM_004}: ghi \sig{INT8} chỉ chạm hai sub-bank $\{j_0[4{:}3], w\}$, byte enable lấy từ mặt nạ}
+\label{fig:spm_wave_int8}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{4) Ping-pong hai bank (\sig{TC_SPM_005}, chu kỳ 1212 -- 1222):}
+Hình~\ref{fig:spm_wave_pp} là đoạn chuyển giữa hai pha.
+\begin{itemize}
+  \item Chu kỳ 1212 -- 1216: phía tính dùng bank 0 của cả bốn buffer, cả bốn cổng phía tính có lệnh. Cùng lúc DMA ghi BIAS (\sig{i_dw_buf = 2}) vào bank 1 và đọc C ở bank 1. Sáu cổng cùng hoạt động trong một chu kỳ.
+  \item Chu kỳ 1217 (con trỏ \texttt{idle}, 12205 ns): chu kỳ nghỉ, mọi lệnh tắt, nên \sig{o_dr_rvalid = 0} ở chu kỳ 1218.
+  \item Từ chu kỳ 1218 (con trỏ \texttt{swap}, 12215 ns): bank phía tính chuyển sang 1, VPU ghi C dạng \sig{INT8}; DMA ghi A (\sig{i_dw_buf = 0}) vào bank 0 và đọc C ở bank 0. Pha mới đọc lại dữ liệu DMA đã nạp vào bank 1 ở pha trước.
+\end{itemize}
+Kịch bản có 1088 chu kỳ như vậy; scoreboard không thấy sai lệch dữ liệu ở cả hai phía.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/tc005_pingpong.png}
+\caption{Waveform \sig{TC_SPM_005}: sáu cổng hoạt động trên hai bank khác nhau và đổi bank sau một chu kỳ nghỉ}
+\label{fig:spm_wave_pp}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{5) Đọc ngay sau ghi (\sig{TC_SPM_006}, chu kỳ 543 -- 552):}
+Hình~\ref{fig:spm_wave_raw} cho thấy ba cặp ghi -- đọc trên bank 0.
+\begin{itemize}
+  \item Chu kỳ 544 (con trỏ \texttt{wr A}, 5475 ns): DMA ghi \sig{f6916a12} vào word A số 168, tức $i = 21$, $k_w = 0$: sub-bank 5, địa chỉ cục bộ 16.
+  \item Chu kỳ 545 (con trỏ \texttt{rd A}): phía tính đọc A $(i_0 = 16, k = 3)$; cả tám sub-bank đọc địa chỉ cục bộ 16, byte 3.
+  \item Chu kỳ 546 (con trỏ \texttt{data A}): \sig{o_a_rd_data} = \sig{ee2cf6aabc7678da}, lane 5 = \sig{f6}, đúng byte 3 của word vừa ghi.
+  \item Tương tự, DMA ghi word B số 217 ($k = 27$, $j_w = 1$) ở chu kỳ 546 và lệnh đọc $(k = 27, j_0 = 0)$ ở chu kỳ 547 trả \sig{2f6b21e5} ở nửa cao. DMA ghi \textit{bias} số 22 ở chu kỳ 548 và lệnh đọc $j_0 = 16$ ở chu kỳ 549 trả \sig{e8e8180b} ở lane 6.
+\end{itemize}
+Trước lệnh đọc đầu tiên, \sig{o_b_rd_data} và \sig{o_bias_rd_data} mang \sig{X} vì thanh ghi đầu ra RAM chưa được nạp; đặc tả cho phép điều này.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/tc006_raw.png}
+\caption{Waveform \sig{TC_SPM_006}: word ghi ở chu kỳ $t$ được đọc đúng ở chu kỳ $t + 1$}
+\label{fig:spm_wave_raw}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{6) Xung đột trong pha tính, DMA thắng (\sig{TC_SPM_008}, chu kỳ 672 -- 684):}
+Kịch bản cố ý cho DMA và phía tính dùng chung bank 0 trong 8 chu kỳ 673 -- 680 (Hình~\ref{fig:spm_wave_conflict}).
+\begin{itemize}
+  \item Chu kỳ 673 (con trỏ \texttt{xc A}, 6765 ns): DMA ghi \sig{a5a5a5a5} vào word A số 89 (sub-bank 3, địa chỉ cục bộ 9), cùng lúc phía tính đọc A $(i_0 = 8, k = 5)$, cũng ở địa chỉ cục bộ 9. Sub-bank 3 có \sig{dma_sel} và \sig{cmp_sel} cùng bằng 1, nên RAM thực hiện lệnh ghi.
+  \item Chu kỳ 674 (con trỏ \texttt{lane 3}): \sig{o_a_rd_data} = \sig{be222731xx41ab57}. Bảy lane đúng; lane 3 mang \sig{X} vì thanh ghi đầu ra của sub-bank 3 không được nạp. Mô hình đánh dấu lane này là chưa biết nên scoreboard không so.
+  \item \sig{conflict_sub} bằng 1 ở các chu kỳ 673 -- 677 (A, B, BIAS bị DMA ghi; hai lệnh ghi C \sig{INT32} và \sig{INT8} gặp lệnh đọc DMA ở cùng sub-bank 5). \sig{conflict_bank} bằng 1 ở cả 8 chu kỳ. Cờ \sig{xc} của chuỗi lệnh trùng đúng 8 chu kỳ này, nên AS-02 của checker không báo lỗi.
+  \item Chu kỳ 683 (con trỏ \texttt{re-read}): đọc lại A $(8, 5)$; ở chu kỳ 684 (con trỏ \texttt{new}), \sig{o_a_rd_data} = \sig{be222731a541ab57}, lane 3 = \sig{a5}: lệnh ghi của DMA đã vào RAM.
+\end{itemize}
+Các lệnh đọc C sau đó xác nhận phần còn lại của quy tắc: lệnh đọc DMA trả word cũ, lệnh ghi C vào sub-bank chung bị mất, các sub-bank khác của cùng đoạn hàng vẫn được ghi. RTL assertion AS-02 in 13 thông báo: 5 ở mức sub-bank và 8 ở mức bank.
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/tc008_conflict.png}
+\caption{Waveform \sig{TC_SPM_008}: DMA và phía tính cùng chọn sub-bank 3 của A, DMA thắng}
+\label{fig:spm_wave_conflict}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{7) Xóa mềm và reset bất đồng bộ (\sig{TC_SPM_009}, chu kỳ 305 -- 351):}
+DMA đọc C gần như mọi chu kỳ trong đoạn này (Hình~\ref{fig:spm_wave_clr}).
+\begin{itemize}
+  \item Chu kỳ 308 (con trỏ \texttt{clr 308}, 3115 ns): \sig{i_soft_clr} cùng một lệnh đọc. \sig{o_dr_rvalid} của chu kỳ 308 vẫn bằng 1 (phản hồi lệnh đọc ở chu kỳ 307), còn lệnh đọc của chu kỳ 308 bị hủy: \sig{o_dr_rvalid = 0} ở chu kỳ 309. Chu kỳ 309 cũng có xóa mềm, nên \sig{o_dr_rvalid} chỉ lên lại ở chu kỳ 311.
+  \item Chu kỳ 320 -- 322 (con trỏ \texttt{clr 320}): ba lần xóa mềm liên tiếp, \sig{o_dr_rvalid = 0} ở chu kỳ 321 -- 323.
+  \item Chu kỳ 339 -- 340 (con trỏ \texttt{clr 339}): xóa mềm trong lúc phía tính đọc A và BIAS. Xóa mềm không ảnh hưởng đường đọc phía tính; dữ liệu ra vẫn được so và đúng.
+  \item Giữa chu kỳ 346 (con trỏ \texttt{rst\_n=0}, 3500 ns): \sig{rst_n} xuống trong lúc \sig{o_dr_rvalid = 1}. \sig{o_dr_rvalid} về 0 ngay tại 3500 ns, không chờ cạnh clock. Các lệnh đọc ở chu kỳ 346 -- 348 trong reset không có phản hồi.
+  \item \sig{rst_n} lên lại giữa chu kỳ 349. Lệnh đọc word 0 ở chu kỳ 349 có phản hồi ở chu kỳ 350, và dữ liệu bằng giá trị đã ghi trước reset: reset không xóa nội dung RAM.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/tc009_clr.png}
+\caption{Waveform \sig{TC_SPM_009}: xóa mềm hủy phản hồi của lệnh đọc cùng chu kỳ; reset xóa \sig{o_dr_rvalid} bất đồng bộ}
+\label{fig:spm_wave_clr}
+\end{figure}
+
+\FloatBarrier
+\section*{Kết luận}
+\addcontentsline{toc}{section}{Kết luận}
+
+Báo cáo đã trình bày thiết kế và kết quả kiểm chứng đơn vị của khối Scratchpad Memory trong bộ tăng tốc GEMM \sig{INT8}.
+
+\textbf{Về thiết kế}, khối dùng 52 RAM một cổng, chia thành bốn buffer hai bank:
+\begin{itemize}
+  \item Ánh xạ sub-bank theo $i[2{:}0]$, $j_w[0]$, $j[2{:}0]$ và $a[2{:}0]$ bảo đảm mỗi truy cập 8 phần tử của phía tính chạm các sub-bank khác nhau. Một chu kỳ phục vụ được bốn truy cập phía tính và hai truy cập DMA.
+  \item Mọi cổng đọc có độ trễ đúng 1 chu kỳ, không có backpressure. Đường ra chỉ gồm thanh ghi đầu ra RAM và mux; thông tin chọn được giữ trong 9 bit thanh ghi không có reset.
+  \item Ghi \sig{INT8} chỉ bật đúng hai sub-bank; byte enable lấy trực tiếp từ mặt nạ phần tử.
+  \item Khi hai phía cùng chọn một sub-bank, DMA thắng; hành vi xác định, và lỗi lập lịch được assertion AS-02 báo trong mô phỏng.
+  \item Chỉ \sig{o_dr_rvalid} có reset.
+\end{itemize}
+
+\textbf{Về kiểm chứng}, kết quả được tóm tắt trong bảng dưới.
+
+\begin{table}[htbp]
+\centering
+\caption*{Tóm tắt thiết kế và kiểm chứng khối Scratchpad Memory}
+\begingroup\footnotesize\setlength{\tabcolsep}{4pt}\renewcommand{\arraystretch}{1.1}
+\begin{tabular}{@{}L{0.26} L{0.74}@{}}
+\toprule
+\textbf{Tiêu chí} & \textbf{\sig{gemm_local_sram}} \\
+\midrule
+Kiến trúc RTL & 4 buffer $\times$ 2 bank, 52 RAM một cổng, $12{,}25$ KiB; 5 module con. \\
+Thông lượng & Mỗi chu kỳ: 1 vector A, 1 vector B, 8 \textit{bias}, 1 đoạn hàng C, 1 word DMA ghi, 1 word DMA đọc. \\
+Kỹ thuật chính & Chia sub-bank theo các bit thấp của chỉ số; mux cổng \sig{dma_sel | cmp_sel}, DMA thắng; thanh ghi chọn bank, byte, sub-bank nạp mỗi chu kỳ; byte enable cho C. \\
+Reset & \sig{rst_n} và \sig{i_soft_clr} chỉ nối tới \sig{o_dr_rvalid}. \\
+SVA & 8 assertion trong RTL; checker ngoài có 9 quy tắc và 3 cover property, lỗi được tính vào kết quả. \\
+Kết quả & 12 kịch bản (9 có hướng, 3 ngẫu nhiên) $\times$ 2 trình mô phỏng: 24/24 PASS, 55823 lượt kiểm tra mỗi trình mô phỏng trên 21421 chu kỳ; lint 0 cảnh báo; chặn \sig{P = 4}. \\
+Phát hiện lỗi & 10/10 lỗi cài thủ công vào RTL làm ít nhất một kịch bản FAIL (Bảng~\ref{tab:spm_mut}). \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
