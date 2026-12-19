@@ -1,6 +1,6 @@
 // =============================================================================
-// gemm_pe.sv — một phần tử xử lý (PE) của systolic array output-stationary
-// Spec : docs/modules/systolic_array/gemm_systolic_array_spec.pdf, mục 5.1 (gemm_pe)
+// gemm_pe.sv — processing element (PE) of the output-stationary systolic array
+// Spec : docs/modules/systolic_array/gemm_systolic_array_spec.pdf, section 5.1 (gemm_pe)
 // =============================================================================
 module gemm_pe (
   input  logic        clk,
