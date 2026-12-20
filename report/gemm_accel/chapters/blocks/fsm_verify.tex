@@ -13,40 +13,40 @@ nhiên. Các testcase \sig{TC_FSM_009}, \sig{TC_FSM_011}, \sig{TC_FSM_012} và
 \sig{TC_FSM_015} cần điều khiển chính xác phản hồi DMA tại một cạnh clock
 để tái hiện trường hợp đặc biệt, nên chỉ chạy với mô hình DMA. 11 testcase
 còn lại và ba bộ ngẫu nhiên được chạy với cả DMA RTL. Trong các testcase
-reset mềm, testbench còn kiểm tra \sig{soft_req} được gửi khi pha cần kiểm
-tra vẫn đang hoạt động.
+soft reset, testbench còn kiểm tra \sig{soft_req} được gửi khi pha cần kiểm
+tra vẫn đang chạy.
 
 \begingroup\footnotesize
-\begin{longtable}{@{}L{0.16} L{0.42} L{0.42}@{}}
+\begin{longtable}{@{}L{0.16} L{0.18} L{0.33} L{0.33}@{}}
 \caption{Testcase kiểm thử \sig{gemm_main_fsm}}
 \label{tab:fsm_tc} \\
 \toprule
-\textbf{Testcase} & \textbf{Tình huống kiểm thử} & \textbf{Điều kiện đạt} \\
+\textbf{Testcase} & \textbf{Function} & \textbf{Case} & \textbf{Pass criterion} \\
 \midrule
 \endfirsthead
 \caption[]{Testcase kiểm thử \sig{gemm_main_fsm} (tiếp theo)} \\
 \toprule
-\textbf{Testcase} & \textbf{Tình huống kiểm thử} & \textbf{Điều kiện đạt} \\
+\textbf{Testcase} & \textbf{Function} & \textbf{Case} & \textbf{Pass criterion} \\
 \midrule
 \endhead
 \bottomrule
 \endfoot
-\sig{TC_FSM_001} & Ba tác vụ liên tiếp với $M=N=K=8$, $M=N=K=32$ và $M=1$, $N=K=4$. & Đúng kích thước lệnh DMA và số chu kỳ tính, DONE ngay sau lần ghi cuối. \\
-\sig{TC_FSM_002} & Bốn descriptor có stride khác 0, dùng lại B, hậu xử lý, ReLU và \sig{QSHIFT = 31}. & Không nạp lại B, BIAS đổi bank theo hậu xử lý, bỏ qua \sig{NEXT_PTR} ở job cuối. \\
-\sig{TC_FSM_003} & A của job 1 là đầu ra INT8 của job 0. & FETCH của job 1 được thực hiện trước, LOAD chờ STORE của job 0 hoàn tất. \\
-\sig{TC_FSM_004} & Lần lượt đặt từng bit thấp của \sig{DESC_PTR}, sau đó dùng con trỏ đúng. & Không phát lệnh DMA, mã 1 sau hai chu kỳ, địa chỉ lỗi bằng con trỏ. \\
-\sig{TC_FSM_005} & 33 descriptor sai kích thước, căn địa chỉ, stride, cờ, trường dự trữ hoặc phụ thuộc B. & Mã 1, đúng địa chỉ lỗi và số job đã ghi, kể cả khi lỗi nằm ở job thứ hai. \\
-\sig{TC_FSM_006} & Lỗi ở LOAD\_A, LOAD\_B, LOAD\_BIAS và FETCH của job 2. & Lỗi nạp trả mã 2, lỗi FETCH trả mã 4, hai job trước ghi xong. \\
-\sig{TC_FSM_007} & Lỗi ở lần STORE đầu tiên, sau đó chạy chuỗi mới. & Mã 3, bỏ job còn trong \sig{slot} và \sig{C_HAND}, không ghi tới địa chỉ cũ. \\
-\sig{TC_FSM_008} & FETCH của job 2 lỗi trước khi kênh ghi báo lỗi STORE của job 0. & Giữ mã 3 của job 0, \sig{DESC_DONE_CNT} bằng 0. \\
-\sig{TC_FSM_009} & Reset mềm khi không có tác vụ, trong FETCH, LOAD, tính, ghi, trùng \sig{wr_done} và khi hai kênh cùng bận. & Một xung \sig{soft_clr} sau khi DMA rỗi, không phát DONE hay ERROR, giữ \sig{DESC_PTR}, PERF về 0, tác vụ sau đạt. \\
-\sig{TC_FSM_010} & Bảy job $M=N=K=32$ dùng lại B, kéo dài thời gian ghi. & Không nạp đè bank, hai bank C độc lập, có chu kỳ cả ba pha cùng chạy. \\
-\sig{TC_FSM_011} & Lỗi đọc và ghi cùng cạnh. Lỗi ghi trùng cạnh cấp COMPUTE. & Giữ lỗi của job có chỉ số nhỏ nhất, không cấp COMPUTE cho job bị chặn. \\
-\sig{TC_FSM_012} & Reset trùng lần ghi cuối thành công. Reset khi hai kênh bận và kênh ghi báo lỗi. & Tác vụ bị hủy không phát DONE hay ERROR. \\
-\sig{TC_FSM_013} & Reset khi không có tác vụ và trong FETCH, LOAD, tính, ghi của job $M=N=K=32$. & Không xóa khi còn burst hoặc phản hồi B, không chờ PE, mỗi lần chạy lại đều DONE. \\
-\sig{TC_FSM_014} & Hàng A, B, C và BIAS vượt biên 4\,KiB với INT32, INT8 và stride tới 65\,532 byte. & Đúng tham số lệnh và địa chỉ từng word, không burst nào vượt biên 4\,KiB. \\
-\sig{TC_FSM_015} & Ba job $M=N=K=32$, hai job sau dùng lại B. \sig{R_RB} trùng \sig{pe_done} của job trước. & Mỗi tác vụ có lần trùng cạnh, số lượt dùng bank B không đổi, B không bị nạp đè. \\
-\sig{random_s101}, \sig{s202}, \sig{s303} & Mỗi bộ 14 chuỗi dài 1 đến 7 job, sinh từ mô hình lập lịch. & Đúng lệnh DMA, cấu hình PE, thứ tự ghi, \sig{STATUS} và PERF. \\
+\sig{TC_FSM_001} & Basic job sequence & Ba tác vụ liên tiếp với $M=N=K=8$, $M=N=K=32$ và $M=1$, $N=K=4$. & Đúng kích thước lệnh DMA và số chu kỳ tính, DONE ngay sau lần ghi cuối. \\
+\sig{TC_FSM_002} & Stride \& B reuse & Bốn descriptor có stride khác 0, dùng lại B, hậu xử lý, ReLU và \sig{QSHIFT = 31}. & Không nạp lại B, BIAS đổi bank theo hậu xử lý, bỏ qua \sig{NEXT_PTR} ở job cuối. \\
+\sig{TC_FSM_003} & Job dependency & A của job 1 là đầu ra INT8 của job 0. & FETCH của job 1 chạy trước, LOAD chờ STORE của job 0 hoàn tất. \\
+\sig{TC_FSM_004} & \sig{DESC_PTR} alignment & Lần lượt đặt từng bit thấp của \sig{DESC_PTR}, sau đó dùng con trỏ đúng. & Không phát lệnh DMA, mã 1 sau hai chu kỳ, địa chỉ lỗi bằng con trỏ. \\
+\sig{TC_FSM_005} & Descriptor validation & 33 descriptor sai kích thước, căn địa chỉ, stride, cờ, trường dự trữ hoặc phụ thuộc B. & Mã 1, đúng địa chỉ lỗi và số job đã ghi, kể cả khi lỗi nằm ở job thứ hai. \\
+\sig{TC_FSM_006} & Read errors & Lỗi ở LOAD\_A, LOAD\_B, LOAD\_BIAS và FETCH của job 2. & Lỗi nạp trả mã 2, lỗi FETCH trả mã 4, hai job trước ghi xong. \\
+\sig{TC_FSM_007} & Write error & Lỗi ở lần STORE đầu tiên, sau đó chạy chuỗi mới. & Mã 3, bỏ job còn trong \sig{slot} và \sig{C_HAND}, không ghi tới địa chỉ cũ. \\
+\sig{TC_FSM_008} & Error priority & FETCH của job 2 lỗi trước khi kênh ghi báo lỗi STORE của job 0. & Giữ mã 3 của job 0, \sig{DESC_DONE_CNT} bằng 0. \\
+\sig{TC_FSM_009} & Soft reset & Soft reset khi không có tác vụ, trong FETCH, LOAD, tính, ghi, trùng \sig{wr_done} và khi hai kênh cùng bận. & Một xung \sig{soft_clr} sau khi DMA rỗi, không phát DONE hay ERROR, giữ \sig{DESC_PTR}, PERF về 0, tác vụ sau đạt. \\
+\sig{TC_FSM_010} & Phase overlap \& banks & Bảy job $M=N=K=32$ dùng lại B, kéo dài thời gian ghi. & Không nạp đè bank, hai bank C độc lập, có chu kỳ cả ba pha cùng chạy. \\
+\sig{TC_FSM_011} & Same-edge errors & Lỗi đọc và ghi cùng cạnh. Lỗi ghi trùng cạnh cấp COMPUTE. & Giữ lỗi của job có chỉ số nhỏ nhất, không cấp COMPUTE cho job bị chặn. \\
+\sig{TC_FSM_012} & Reset races & Reset trùng lần ghi cuối thành công. Reset khi hai kênh bận và kênh ghi báo lỗi. & Tác vụ bị hủy không phát DONE hay ERROR. \\
+\sig{TC_FSM_013} & Reset with pending transfers & Reset khi không có tác vụ và trong FETCH, LOAD, tính, ghi của job $M=N=K=32$. & Không xóa khi còn burst hoặc phản hồi B, không chờ PE, mỗi lần chạy lại đều DONE. \\
+\sig{TC_FSM_014} & 4~KiB boundary & Hàng A, B, C và BIAS vượt biên 4\,KiB với INT32, INT8 và stride tới 65\,532 byte. & Đúng tham số lệnh và địa chỉ từng word, không burst nào vượt biên 4\,KiB. \\
+\sig{TC_FSM_015} & Same-cycle events & Ba job $M=N=K=32$, hai job sau dùng lại B. \sig{R_RB} trùng \sig{pe_done} của job trước. & Mỗi tác vụ có lần trùng cạnh, số lượt dùng bank B không đổi, B không bị nạp đè. \\
+\sig{random_s101},\newline \sig{s202}, \sig{s303} & Constrained random & Mỗi bộ 14 chuỗi dài 1 đến 7 job, sinh từ mô hình lập lịch. & Đúng lệnh DMA, cấu hình PE, thứ tự ghi, \sig{STATUS} và PERF. \\
 \end{longtable}
 \endgroup
 
@@ -57,7 +57,7 @@ tra vẫn đang hoạt động.
 \begin{footnotesize}
 \begin{tabular}{@{}L{0.44} C{0.21} C{0.17} C{0.18}@{}}
 \toprule
-Cấu hình & Số bộ dữ liệu & Seed & Số lượt đạt / tổng số lượt \\
+Configuration & Data sets & Seed & Pass / Total \\
 \midrule
 Mô hình DMA, testcase có hướng & 15 & 1 tới 5 & 75/75 \\
 Mô hình DMA, chuỗi ngẫu nhiên & 3 & 1 tới 3 & 9/9 \\
@@ -75,8 +75,8 @@ nhớ hai bank, tính kết quả GEMM bằng golden model (mục~\ref{sec:golde
 và ghi kết quả vào mô hình DRAM khi STORE hoàn tất. Nội dung DRAM khớp với
 mô hình thực hiện tuần tự ở cả 1\,200 chuỗi trong mỗi cấu hình. Phép thử
 này đánh giá thứ tự phát lệnh và việc quản lý dữ liệu giữa các job. SRAM và
-mảng tính toán trong phép thử là mô hình, nên kết quả không xác nhận tính
-đúng của mảng tính toán RTL.
+Systolic Array trong phép thử là mô hình, nên kết quả không xác nhận tính
+đúng của Systolic Array RTL.
 
 \paragraph{Kiểm tra descriptor và xử lý lỗi.}
 Với mỗi cấu hình DMA, testbench chạy riêng từng descriptor như một tác vụ
@@ -107,6 +107,6 @@ Main FSM đạt 126/126 lượt mô phỏng, gồm 84 lượt với mô hình DM
 với DMA RTL. Trong các chuỗi đã kiểm tra, kết quả trên mô hình DRAM khớp với
 mô hình thực hiện tuần tự, kể cả khi job dùng lại B hoặc dùng đầu ra của job
 trước làm A. Kết quả mô phỏng cũng ghi nhận các khoảng ba pha nạp, tính và
-ghi cùng hoạt động. Do mảng tính toán và SRAM trong testbench vẫn là mô hình,
-các thử nghiệm chưa kiểm tra trực tiếp phép tính của mảng tính toán RTL. Phép tính của mảng RTL được kiểm ở testbench mức hệ thống, mục~\ref{sec:kq_top}.
+ghi cùng chạy. Do Systolic Array và SPM trong testbench vẫn là mô hình,
+testbench này chưa kiểm phép tính của Systolic Array RTL. Phép tính đó được kiểm ở testbench cấp top, mục~\ref{sec:kq_top}.
 

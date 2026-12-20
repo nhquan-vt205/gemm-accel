@@ -3,7 +3,7 @@
 Khi lệnh \sig{START} được chấp nhận, Register File lưu địa chỉ descriptor
 đầu tiên vào \sig{o_cfg_desc_ptr}. Khối \sig{gemm_main_fsm} nhận địa chỉ này cùng xung
 \sig{i_start_pulse}. Mỗi descriptor mô tả một phép nhân ma trận, gọi là một
-\textit{job}. Một tác vụ gồm các job đánh số từ 0 theo thứ tự con trỏ
+job. Một tác vụ gồm các job đánh số từ 0 theo thứ tự con trỏ
 \sig{NEXT_PTR}. Cờ \sig{LAST} đánh dấu job cuối.
 
 \begin{figure}[H]
@@ -15,7 +15,7 @@ Khi lệnh \sig{START} được chấp nhận, Register File lưu địa chỉ d
   link/.style={draw=teal!65!black,->,line width=.9pt},
   tag/.style={font=\footnotesize,align=center,inner sep=3pt}]
   \node[wide] (ctrl) at (6,3.2)
-    {\sig{u_ctrl} \quad Điều khiển tác vụ, cấp quyền, xử lý lỗi và reset mềm};
+    {\sig{u_ctrl} \quad Điều khiển tác vụ, cấp quyền, xử lý lỗi và soft reset};
   \node[unit] (rd) at (0,0)
     {\sig{u_rd} \quad Đọc\\[3pt]FETCH và LOAD\\\sig{u_chk} kiểm tra};
   \node[blkc,minimum height=1.25cm,minimum width=1.45cm] (slot) at (3,0)
@@ -42,7 +42,7 @@ Khi lệnh \sig{START} được chấp nhận, Register File lưu địa chỉ d
 \end{figure}
 
 Main FSM có ba bộ điều khiển pha phụ trách đọc dữ liệu, tính toán và ghi
-kết quả. Mỗi bộ dùng một tài nguyên riêng là kênh đọc DMA, mảng tính toán
+kết quả. Mỗi bộ dùng một tài nguyên riêng là kênh đọc DMA, Systolic Array
 hoặc kênh ghi DMA. Chẳng hạn, khi job 0 đang ghi kết quả, job 1 có thể
 tính và job 2 có thể nạp A. Mỗi bộ điều khiển gửi yêu cầu qua tín hiệu
 \sig{want_*}. Khi nhận được tín hiệu cho phép \sig{go_*}, bộ điều khiển lưu
@@ -72,7 +72,7 @@ lỗi, bộ điều khiển đọc dừng và bỏ dữ liệu vừa nhận.
 \begin{footnotesize}
 \begin{tabular}{@{}L{0.24} L{0.76}@{}}
 \toprule
-Trường & Điều kiện \\
+Field & Condition \\
 \midrule
 Kích thước & $1\leq M\leq32$. $N,K$ là bội của 4 thuộc $[4,32]$. Kiểm tra cả 8 bit của mỗi trường trước khi lưu giá trị 6 bit.\\
 Địa chỉ & Địa chỉ A và C phải chia hết cho 4. B phải chia hết cho 4 khi nạp mới, BIAS khi bật hậu xử lý. Nếu chưa phải job cuối, \sig{NEXT_PTR} phải chia hết cho 64.\\
@@ -91,7 +91,7 @@ Dự trữ & Các bit dự trữ trong DIM, stride C, cờ, lượng dịch và 
 \begin{footnotesize}
 \begin{tabular}{@{}L{0.25} C{0.15} C{0.2} C{0.19} C{0.21}@{}}
 \toprule
-Pha & Số hàng & Số word/hàng & Stride (byte) & Bank \\
+Phase & Rows & Words/row & Stride (byte) & Bank \\
 \midrule
 FETCH & 1 & 16 & 64 & 0 \\
 LOAD\_BIAS & 1 & $N$ & $4N$ & \sig{bbias} \\
@@ -110,7 +110,7 @@ Ví dụ, với $M=N=K=32$, mỗi lần nạp A hay B cần 256 word. Với cùn
 thước, lượng dữ liệu ghi kết quả ở chế độ INT32 là 1\,024 word, gấp bốn lần
 chế độ INT8.
 
-\subsection{Hoạt động đồng thời giữa các pha và quản lý bank}
+\subsection{Chồng pha và quản lý bank}
 
 Main FSM luân phiên dùng hai bank của A và C sau mỗi descriptor hợp lệ.
 Với B, chỉ số bank chỉ đổi khi cần nạp ma trận B mới. Bank BIAS chỉ luân
@@ -118,7 +118,7 @@ phiên khi bật hậu xử lý. Mỗi bank đầu vào có một bộ đếm \s
 bit, theo dõi số job còn cần dữ liệu trong bank. Bộ đếm tăng khi lệnh LOAD
 vào bank được cấp hoặc khi \sig{R_RB} dùng lại bank B, và giảm khi job
 tương ứng tính xong (\sig{pe_done}). Lệnh LOAD chỉ được cấp khi bộ đếm của
-bank đích bằng 0, nhờ vậy dữ liệu chưa dùng xong không bị ghi đè. Với bộ đệm C, bit \sig{wcnt} đánh dấu bank
+bank đích bằng 0, nhờ vậy dữ liệu chưa dùng xong không bị ghi đè. Với buffer C, bit \sig{wcnt} đánh dấu bank
 đang được dùng từ khi cấp COMPUTE tới khi STORE\_C hoàn tất thành công.
 
 Khi \sig{REUSE_B} bằng 1, trạng thái \sig{R_RB} tăng bộ đếm của bank B cũ
@@ -145,26 +145,26 @@ chu kỳ clock 10\,ns, cạnh lên thứ $n$ nằm ở thời điểm $(10n-5)$\
 \begin{figure}[H]
 \centering
 \includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/fsm_tc010_overlap.png}
-\caption{Ba pha cùng hoạt động từ chu kỳ 1113 trong \sig{TC_FSM_010}}
+\caption{Ba pha cùng chạy từ chu kỳ 1113 trong \sig{TC_FSM_010}}
 \label{fig:fsm_overlap}
 \end{figure}
 
-\sig{TC_FSM_010} kiểm tra khả năng hoạt động đồng thời của ba pha nạp dữ
+\sig{TC_FSM_010} kiểm tra ba pha nạp dữ
 liệu, tính toán và ghi kết quả. Tại mốc LD+ST (11\,115\,ns) trong
 Hình~\ref{fig:fsm_overlap}, DMA nhận lệnh nạp A của job 2 từ
-\sig{0x8102_0000} vào bank 0 của bộ đệm A và lệnh ghi C của job 0 từ bank
-0 của bộ đệm C đến \sig{0x8100_4000}. Hai bank có cùng chỉ số nhưng nằm
-trong hai bộ đệm khác nhau. Tại mốc PE (11\,125\,ns), job 1 bắt đầu tính
-toán, với bank 1 của bộ đệm C được dành để lưu kết quả, trong khi DMA vẫn
-đang đọc bank 0 của bộ đệm C để ghi ra DRAM. Ba tín hiệu ứng với \sig{PERF_LOAD},
+\sig{0x8102_0000} vào bank 0 của buffer A và lệnh ghi C của job 0 từ bank
+0 của buffer C đến \sig{0x8100_4000}. Hai bank có cùng chỉ số nhưng nằm
+trong hai buffer khác nhau. Tại mốc PE (11\,125\,ns), job 1 bắt đầu tính
+toán, với bank 1 của buffer C được dành để lưu kết quả, trong khi DMA vẫn
+đang đọc bank 0 của buffer C để ghi ra DRAM. Ba tín hiệu ứng với \sig{PERF_LOAD},
 \sig{PERF_COMPUTE} và \sig{PERF_STORE} cùng bằng 1. Trong lượt mô phỏng
-này, cả ba pha cùng hoạt động trong 264 chu kỳ.
+này, cả ba pha cùng chạy trong 264 chu kỳ.
 
 Trong testbench, số chu kỳ từ \sig{pe_start} đến \sig{pe_done} lấy theo
-mô hình thời gian của mảng tính toán, bằng $(T-1)\max(K,8)+K+8+r+4+3$, với
+mô hình thời gian của Systolic Array, bằng $(T-1)\max(K,8)+K+8+r+4+3$, với
 $T=\lceil M/8\rceil\lceil N/8\rceil$ và $r=(M-1)\bmod 8$. Với
 $M=N=K=32$, giá trị này là 534 chu kỳ. Đây là đặc tính của mô hình, không
-phải số đo trên mảng tính toán RTL. Testbench chủ động kéo dài thời gian
+phải số đo trên Systolic Array RTL. Testbench chủ động kéo dài thời gian
 ghi để kiểm tra việc giữ bank C khi các pha chạy song song.
 
 \subsection{Kết thúc tác vụ và xử lý lỗi}
@@ -180,7 +180,7 @@ thành công và chuỗi không có lỗi, bộ điều khiển mới phát xung
 \begin{footnotesize}
 \begin{tabular}{@{}C{0.1} L{0.44} L{0.46}@{}}
 \toprule
-Mã & Nguồn & Giá trị \sig{ERR_DESC_ADDR} \\
+Code & Source & \sig{ERR_DESC_ADDR} value \\
 \midrule
 1 & Con trỏ đầu chuỗi không chia hết cho 64, hoặc descriptor không đạt bước CHECK & Con trỏ đầu chuỗi hoặc địa chỉ descriptor không hợp lệ \\
 2 & LOAD\_A, LOAD\_B, LOAD\_BIAS & Địa chỉ descriptor đang nạp dữ liệu \\
@@ -214,7 +214,7 @@ mã lỗi 3, địa chỉ descriptor lỗi \sig{0x8000_1000} của job 0 và
 \sig{DESC_DONE_CNT} bằng 0. Khi trở về \sig{T_IDLE}, cả ba bộ điều khiển
 pha trở về trạng thái chờ và cờ \sig{slot_v} được xóa. Tác vụ kế tiếp khởi động được mà không cần reset.
 
-\subsection{Reset mềm khi DMA đang truyền dữ liệu}
+\subsection{Soft reset khi DMA đang truyền dữ liệu}
 
 Khi nhận \sig{i_soft_req} ở \sig{T_RUN}, bộ điều khiển ngừng cấp lệnh mới
 ngay trong chu kỳ nhận yêu cầu và chuyển sang \sig{T_SOFT}. Tại đây, tín
@@ -248,7 +248,7 @@ khi đang ở \sig{T_IDLE}, bộ điều khiển chuyển thẳng đến \sig{T_
 \begin{figure}[H]
 \centering
 \includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/fsm_tc012_reset.png}
-\caption{Reset mềm trong lúc cả hai kênh DMA bận ở \sig{TC_FSM_012}}
+\caption{Soft reset trong lúc cả hai kênh DMA bận ở \sig{TC_FSM_012}}
 \label{fig:fsm_reset}
 \end{figure}
 

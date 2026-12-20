@@ -70,7 +70,7 @@ Mọi giá trị kỳ vọng đều do mô hình Python tính, không testcase n
 
 Golden model tự kiểm lại ví dụ số ở mục~\ref{sec:luong_tu}, gồm $C$ và kết quả sau requantization, để chắc golden model đúng trước khi dùng nó làm chuẩn.
 
-Kết quả số học chưa đủ, vì Systolic Array, VPU và SPM chạy theo lịch cố định. Mỗi khối vì vậy có thêm một mô hình chu kỳ cho biết sự việc nào xảy ra ở chu kỳ nào, Bảng~\ref{tab:models}. Scoreboard so đầu ra DUT với mô hình ở đúng chu kỳ, nên một lệnh đọc sớm hay trễ một chu kỳ cũng bị báo lỗi dù dữ liệu cuối cùng vẫn đúng.
+Kết quả số học chưa đủ, vì Systolic Array, VPU và SPM chạy theo lịch cố định. Mỗi khối vì vậy có thêm một mô hình chu kỳ cho biết mỗi lệnh đọc, ghi và mỗi xung ra xuất hiện ở chu kỳ nào, Bảng~\ref{tab:models}. Scoreboard so đầu ra DUT với mô hình ở đúng chu kỳ, nên một lệnh đọc sớm hay trễ một chu kỳ cũng bị báo lỗi dù dữ liệu cuối cùng vẫn đúng.
 
 \begin{table}[H]
 \centering
@@ -200,35 +200,35 @@ Mỗi testcase top là dữ liệu thuần, gồm ảnh DRAM trước START, ả
 \subsection{Bộ testcase}
 
 \begingroup\footnotesize
-\begin{longtable}{@{}L{0.16} L{0.44} L{0.40}@{}}
+\begin{longtable}{@{}L{0.16} L{0.18} L{0.34} L{0.32}@{}}
 \caption{Testcase cấp top}
 \label{tab:tc_top} \\
 \toprule
-Testcase & Case & Pass criterion \\
+\textbf{Testcase} & \textbf{Function} & \textbf{Case} & \textbf{Pass criterion} \\
 \midrule
 \endfirsthead
 \caption[]{Testcase cấp top (tiếp theo)} \\
 \toprule
-Testcase & Case & Pass criterion \\
+\textbf{Testcase} & \textbf{Function} & \textbf{Case} & \textbf{Pass criterion} \\
 \midrule
 \endhead
 \bottomrule
 \endfoot
-\sig{TC_TOP_001} & Một job $8 \times 8 \times 8$, không hậu xử lý, C ra \sig{INT32} & Ảnh DRAM khớp, \sig{DESC_DONE_CNT} $= 1$, \sig{PERF_TOTAL} bằng số chu kỳ BUSY \\
-\sig{TC_TOP_002} & Một job $32 \times 32 \times 32$ đủ hậu xử lý: BIAS, M0, dịch 5, ReLU, C ra \sig{INT8} & Đúng 1024 byte C, không byte nào ngoài vùng C bị ghi \\
-\sig{TC_TOP_003} & Chuỗi bốn job đổi hình dạng (\(1{\times}4{\times}4\), \(32{\times}32{\times}32\), \(7{\times}12{\times}20\), \(31{\times}8{\times}4\)) và đổi định dạng C xen kẽ & Bốn job ghi đúng thứ tự, ping-pong không trộn dữ liệu giữa job \\
-\sig{TC_TOP_004} & Bốn job dùng lại cùng tile B (REUSE\_B), chỉ đổi M & B chỉ được nạp một lần (đếm beat đọc), kết quả vẫn khớp \\
-\sig{TC_TOP_005} & Job 1 và 2 đọc C (\sig{INT8}) của job trước làm A, có WAIT\_PREV & LOAD chờ STORE job trước xong, dữ liệu truyền đúng qua DRAM \\
-\sig{TC_TOP_006} & Stride khác 0, hàng cắt ngang biên 4~KiB với C \sig{INT32} và \sig{INT8} & Không burst vượt trang 4~KiB, byte đệm giữa hàng không bị ghi \\
-\sig{TC_TOP_007} & Descriptor giữa chuỗi có LDA nhỏ hơn độ dài hàng; chuỗi hợp lệ; \sig{DESC_PTR} lệch 4 byte & Mã lỗi 1, đúng \sig{ERR_DESC_ADDR}, không phát lệnh DMA khi con trỏ lệch \\
-\sig{TC_TOP_008} & SLVERR khi đọc A của job 1; SLVERR khi nạp descriptor job 2 & Mã 2 và mã 4, job trước đó đã ghi đủ kết quả \\
-\sig{TC_TOP_009} & SLVERR trên kênh B khi ghi C của job 1 & Mã 3, hai job sau không chạy \\
-\sig{TC_TOP_010} & Soft reset giữa chuỗi bốn job $32^3$, một lần sâu trong chuỗi, một lần ngay sau START & BUSY về 0, PERF về 0, giữ \sig{DESC_PTR}, lần chạy lại cho DRAM đúng \\
-\sig{TC_TOP_011} & Cùng một chuỗi khởi động ba lần & Ba lần cùng \sig{DESC_DONE_CNT} và cùng ảnh DRAM, PERF xóa ở mỗi tác vụ \\
-\sig{TC_TOP_012} & Biên kích thước M, N, K trong một chuỗi năm job & Tile cuối thiếu hàng vẫn đúng, không ghi quá vùng C \\
-\sig{random_s101}, \sig{s202}, \sig{s303} & Mỗi bộ 7 chuỗi dài 1 \ldots 7 job do bộ sinh chuỗi tạo & Ảnh DRAM khớp mô hình tuần tự, \sig{STATUS} và \sig{DESC_DONE_CNT} đúng \\
-\sig{fault_s404}, \sig{s505} & Mỗi bộ 7 chuỗi, mỗi chuỗi một lỗi AXI ở job và kênh ngẫu nhiên & Đúng mã lỗi 2, 3 hoặc 4 và địa chỉ descriptor lỗi, job trước vẫn ghi đủ \\
-Quét cấu hình burst & \sig{TC_TOP_002}, \sig{003}, \sig{random_s202}, \sig{fault_s505} với \sig{MAX_BURST_BEATS} $= 1, 4, 64, 256$ và \sig{STALL_LVL} $= 0, 3$ & Kết quả không đổi theo cấu hình, chỉ số chu kỳ đổi \\
+\sig{TC_TOP_001} & Single job, \sig{INT32} output & Một job $8 \times 8 \times 8$, không hậu xử lý, C ra \sig{INT32} & Ảnh DRAM khớp, \sig{DESC_DONE_CNT} $= 1$, \sig{PERF_TOTAL} bằng số chu kỳ BUSY \\
+\sig{TC_TOP_002} & Full post-processing & Một job $32 \times 32 \times 32$ đủ hậu xử lý: BIAS, M0, dịch 5, ReLU, C ra \sig{INT8} & Đúng 1024 byte C, không byte nào ngoài vùng C bị ghi \\
+\sig{TC_TOP_003} & Shape \& format change & Chuỗi bốn job đổi hình dạng (\(1{\times}4{\times}4\), \(32{\times}32{\times}32\), \(7{\times}12{\times}20\), \(31{\times}8{\times}4\)) và đổi định dạng C xen kẽ & Bốn job ghi đúng thứ tự, ping-pong không trộn dữ liệu giữa job \\
+\sig{TC_TOP_004} & B reuse & Bốn job dùng lại cùng tile B (REUSE\_B), chỉ đổi M & B chỉ được nạp một lần (đếm beat đọc), kết quả vẫn khớp \\
+\sig{TC_TOP_005} & Job dependency & Job 1 và 2 đọc C (\sig{INT8}) của job trước làm A, có WAIT\_PREV & LOAD chờ STORE job trước xong, dữ liệu truyền đúng qua DRAM \\
+\sig{TC_TOP_006} & Stride \& 4~KiB boundary & Stride khác 0, hàng cắt ngang biên 4~KiB với C \sig{INT32} và \sig{INT8} & Không burst vượt trang 4~KiB, byte đệm giữa hàng không bị ghi \\
+\sig{TC_TOP_007} & Descriptor errors & Descriptor giữa chuỗi có LDA nhỏ hơn độ dài hàng; chuỗi hợp lệ; \sig{DESC_PTR} lệch 4 byte & Mã lỗi 1, đúng \sig{ERR_DESC_ADDR}, không phát lệnh DMA khi con trỏ lệch \\
+\sig{TC_TOP_008} & Read errors & SLVERR khi đọc A của job 1; SLVERR khi nạp descriptor job 2 & Mã 2 và mã 4, job trước đó đã ghi đủ kết quả \\
+\sig{TC_TOP_009} & Write error & SLVERR trên kênh B khi ghi C của job 1 & Mã 3, hai job sau không chạy \\
+\sig{TC_TOP_010} & Soft reset & Soft reset giữa chuỗi bốn job $32^3$, một lần sâu trong chuỗi, một lần ngay sau START & BUSY về 0, PERF về 0, giữ \sig{DESC_PTR}, lần chạy lại cho DRAM đúng \\
+\sig{TC_TOP_011} & Repeated start & Cùng một chuỗi khởi động ba lần & Ba lần cùng \sig{DESC_DONE_CNT} và cùng ảnh DRAM, PERF xóa ở mỗi tác vụ \\
+\sig{TC_TOP_012} & M, N, K bounds & Biên kích thước M, N, K trong một chuỗi năm job & Tile cuối thiếu hàng vẫn đúng, không ghi quá vùng C \\
+\sig{random_s101},\newline \sig{s202}, \sig{s303} & Constrained random & Mỗi bộ 7 chuỗi dài 1 \ldots 7 job do bộ sinh chuỗi tạo & Ảnh DRAM khớp mô hình tuần tự, \sig{STATUS} và \sig{DESC_DONE_CNT} đúng \\
+\sig{fault_s404}, \sig{s505} & Random AXI faults & Mỗi bộ 7 chuỗi, mỗi chuỗi một lỗi AXI ở job và kênh ngẫu nhiên & Đúng mã lỗi 2, 3 hoặc 4 và địa chỉ descriptor lỗi, job trước vẫn ghi đủ \\
+Quét cấu hình burst & Burst configuration sweep & \sig{TC_TOP_002}, \sig{003}, \sig{random_s202}, \sig{fault_s505} với \sig{MAX_BURST_BEATS} $= 1, 4, 64, 256$ và \sig{STALL_LVL} $= 0, 3$ & Kết quả không đổi theo cấu hình, chỉ số chu kỳ đổi \\
 \end{longtable}
 \endgroup
 
@@ -291,7 +291,7 @@ Mỗi pha của một job có cận dưới tính được từ lượng dữ li
 \begin{footnotesize}
 \begin{tabular}{@{}L{0.24} C{0.14} C{0.18} C{0.22} C{0.22}@{}}
 \toprule
-Criterion & Unit & Theory & Measured, 256 beat, DRAM không chờ & Measured, 16 beat, \sig{STALL_LVL} $= 2$ \\
+Criterion & Unit & Theory & Measured, 256 beats, no DRAM stall & Measured, 16 beats, \sig{STALL_LVL} $= 2$ \\
 \midrule
 LOAD & chu kỳ & $\ge 544$ & 553 & 1165 \\
 COMPUTE & chu kỳ & 535 & 536 & 536 \\
@@ -308,7 +308,7 @@ COMPUTE chỉ chênh công thức một chu kỳ. Với DRAM không chờ, LOAD 
 
 \subsection{Chồng pha trong chuỗi job}
 
-Ping-pong chỉ có việc khi chuỗi có từ hai job. Với \sig{TC_TOP_002}, tổng ba bộ đếm pha là 2284 trên \sig{PERF_TOTAL} $= 2328$ và số chu kỳ chồng pha bằng 0. Với \sig{TC_TOP_010}, bốn job cùng hình dạng $32^3$, \sig{PERF_TOTAL} là 5820 chu kỳ, trong khi chạy rời từng job mất $4 \times 2328 = 9312$ chu kỳ. Chuỗi nhanh hơn 1,60 lần, đạt 22,5 MAC mỗi chu kỳ, tỉ lệ sử dụng PE 35,2\,\%. Tổng ba bộ đếm pha của chuỗi là 8934 chu kỳ, lớn hơn \sig{PERF_TOTAL} 3114 chu kỳ; đó là thời gian các pha chạy chồng nhau.
+Ping-pong chỉ có tác dụng khi chuỗi có từ hai job. Với \sig{TC_TOP_002}, tổng ba bộ đếm pha là 2284 trên \sig{PERF_TOTAL} $= 2328$ và số chu kỳ chồng pha bằng 0. Với \sig{TC_TOP_010}, bốn job cùng hình dạng $32^3$, \sig{PERF_TOTAL} là 5820 chu kỳ, trong khi chạy rời từng job mất $4 \times 2328 = 9312$ chu kỳ. Chuỗi nhanh hơn 1,60 lần, đạt 22,5 MAC mỗi chu kỳ, tỉ lệ sử dụng PE 35,2\,\%. Tổng ba bộ đếm pha của chuỗi là 8934 chu kỳ, lớn hơn \sig{PERF_TOTAL} 3114 chu kỳ; đó là thời gian các pha chạy chồng nhau.
 
 \subsection{Ảnh hưởng của độ dài burst và độ trễ DRAM}
 
@@ -319,7 +319,7 @@ Ping-pong chỉ có việc khi chuỗi có từ hai job. Với \sig{TC_TOP_002},
 \begin{footnotesize}
 \begin{tabular}{@{}L{0.22} C{0.10} C{0.10} C{0.15} C{0.12} C{0.14} C{0.17}@{}}
 \toprule
-Configuration & Total & LOAD & COMPUTE & STORE & MAC/chu kỳ & Tỉ lệ sử dụng PE (\%) \\
+Configuration & Total & LOAD & COMPUTE & STORE & MAC/cycle & Tỉ lệ sử dụng PE (\%) \\
 \midrule
 1 beat & 6167 & 2709 & 671 & 3392 & 5,7 & 9,0 \\
 4 beat & 3636 & 1733 & 671 & 1638 & 9,8 & 15,2 \\

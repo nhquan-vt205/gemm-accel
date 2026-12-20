@@ -36,7 +36,7 @@ CPU không theo dõi từng job. CPU ghi địa chỉ descriptor đầu vào \si
 \sig{MAX_BURST_BEATS} & 16 & Độ dài burst AXI4 tối đa; miền tham số 1 … 256 \\
 \sig{WFIFO_DEPTH} & 4 word & Hàng đợi ghi của DMA \\
 \sig{VPU_LATENCY} & 4 chu kỳ & $3 + \sig{VPU_MUL_STAGES}$, với \sig{VPU_MUL_STAGES} $= 1$ \\
-Buffer A / B / C / BIAS & 256 / 256 / 1024 / 32 word & Mỗi bank; hai bank mỗi buffer, tổng 3136 word (12,25 KiB) \\
+buffer A / B / C / BIAS & 256 / 256 / 1024 / 32 word & Mỗi bank; hai bank mỗi buffer, tổng 3136 word (12,25 KiB) \\
 \sig{SRAM_RD_LAT} & 1 chu kỳ & Độ trễ đọc của mọi cổng SPM \\
 Burst chưa kết thúc & 1 đọc + 1 ghi & Mỗi kênh DMA giữ tối đa một burst đang chạy \\
 \bottomrule

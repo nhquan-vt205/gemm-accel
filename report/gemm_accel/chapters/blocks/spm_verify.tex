@@ -1,7 +1,7 @@
 \subsection{Đánh giá hiệu năng: lý thuyết và kết quả đo}
 \label{sec:spm_perf}
 
-Testcase dùng để đo là testcase ping-pong hai bank, cũng là testcase tải nặng nhất. Testcase lấy đúng lượng dữ liệu của tile $32 \times 32 \times 32$ dùng ở mục~\ref{sec:v_sa}. Sau phần nạp dữ liệu ban đầu, testcase chạy hai pha ping-pong, mỗi pha 544 chu kỳ, bằng thời gian DMA nạp A, B và \textit{bias} của một tile ($256 + 256 + 32$ word). Trong cả 1088 chu kỳ này, sáu cổng đều có lệnh: Systolic Array đọc A, B, VPU đọc BIAS và ghi C trên một bank, DMA ghi và đọc trên bank kia. Pha đầu ghi C dạng \sig{INT32}, pha sau đổi bank và ghi C dạng \sig{INT8}. Bảng~\ref{tab:spm_criteria} định nghĩa các tiêu chí, Bảng~\ref{tab:spm_perf} cho kết quả. Cột ``Theory'' tính từ độ rộng cổng và đặc tả; cột ``Measured'' lấy từ log mô phỏng RTL trên Questa Sim 2021.2, Verilator 5.020 cho cùng kết quả.
+Testcase dùng để đo là testcase ping-pong hai bank, cũng là testcase tải nặng nhất. Testcase lấy đúng lượng dữ liệu của tile $32 \times 32 \times 32$ dùng ở mục~\ref{sec:v_sa}. Sau phần nạp dữ liệu ban đầu, testcase chạy hai pha ping-pong, mỗi pha 544 chu kỳ, bằng thời gian DMA nạp A, B và bias của một tile ($256 + 256 + 32$ word). Trong cả 1088 chu kỳ này, sáu cổng đều có lệnh: Systolic Array đọc A, B, VPU đọc BIAS và ghi C trên một bank, DMA ghi và đọc trên bank kia. Pha đầu ghi C dạng \sig{INT32}, pha sau đổi bank và ghi C dạng \sig{INT8}. Bảng~\ref{tab:spm_criteria} định nghĩa các tiêu chí, Bảng~\ref{tab:spm_perf} cho kết quả. Cột ``Theory'' tính từ độ rộng cổng và đặc tả; cột ``Measured'' lấy từ log mô phỏng RTL trên Questa Sim 2021.2, Verilator 5.020 cho cùng kết quả.
 
 \begin{table}[htbp]
 \centering

@@ -3,7 +3,7 @@
 
 Systolic Array (\sig{gemm_systolic_array}, thực thể \sig{u_array}) làm pha tính của mỗi tile ma trận. Sau khi DMA nạp xong A ($M \times K$) và B ($K \times N$) vào SPM, Main FSM phát một xung \sig{i_pe_start}. Từ đó khối tự đọc A, B từ SPM, tính $C = A \times B$ và đẩy kết quả sang VPU theo từng row segment 8 phần tử \sig{INT32}, mỗi chu kỳ một đoạn. Khi đoạn cuối đã được VPU ghi vào buffer C, khối phát xung \sig{o_pe_done}. Kích thước hợp lệ là $1 \le M \le 32$ và $N, K \in \{4, 8, \dots, 32\}$. Main FSM đã kiểm tra kích thước trước khi phát lệnh nên khối không có đầu ra lỗi.
 
-Khối được thiết kế quanh bốn quyết định: mảng systolic thay vì mảng broadcast, kiểu dataflow output-stationary, lưới $8 \times 8$ và lịch cố định không handshake. Mục~\ref{sec:sa_dse} so từng quyết định với phương án thay thế về hiệu năng, diện tích, năng lượng và timing.
+Khối được thiết kế quanh bốn quyết định: systolic array thay vì mảng broadcast, kiểu dataflow output-stationary, lưới $8 \times 8$ và lịch cố định không handshake. Mục~\ref{sec:sa_dse} so từng quyết định với phương án thay thế về hiệu năng, diện tích, năng lượng và timing.
 
 Bảng~\ref{tab:sa_ports} liệt kê các cổng của khối.
 
@@ -220,11 +220,11 @@ Double buffer \sig{acc}/\sig{res} & Một thanh ghi tích lũy & Tính tile mớ
 
 Phương án gần nhất với cùng 64 bộ MAC là mảng broadcast: phần tử $A[i_0 + r][k]$ được đưa cùng lúc tới cả 8 PE của hàng $r$, còn $B[k][j_0 + c]$ tới cả 8 PE của cột $c$. Mảng này không cần chuỗi skew và cho kết quả sớm hơn, vì dữ liệu không phải đi qua từng PE. Đổi lại, mỗi bit của A và B phải tới $P$ đích trong cùng một chu kỳ qua một dây chạy suốt hàng hoặc cột. Khi lưới lớn lên, cả fanout và độ dài dây đều tăng theo $P$, nên đường dài nhất kéo dài theo kích thước lưới.
 
-Mảng systolic chỉ cho dữ liệu đi giữa hai PE kề nhau qua thanh ghi~\cite{kung82}. Mỗi tín hiệu dữ liệu vì vậy chỉ có một đích, và chuỗi logic dài nhất nằm gọn trong một PE, gồm bộ nhân $8 \times 8$, bộ cộng 32 bit và mux \sig{first} (Đoạn mã~\ref{lst:sa_pe}). Chuỗi này không đổi khi lưới tăng từ $8 \times 8$ lên $16 \times 16$. Đây là lý do mảng systolic được dùng cho khối nhân ma trận của những bộ tăng tốc rất lớn như TPU, với 65\,536 bộ MAC 8 bit~\cite{jouppi17}. Cái giá phải trả gồm 694 bit thanh ghi ở tầng đầu vào và chuỗi skew, cùng độ trễ để dữ liệu đi qua lưới. Phần trễ này cộng với độ trễ VPU tạo thành 23 chu kỳ cố định trong công thức~(\ref{eq:sa_t}), và mỗi lượt tính chỉ chịu một lần.
+Mảng systolic chỉ cho dữ liệu đi giữa hai PE kề nhau qua thanh ghi~\cite{kung82}. Mỗi tín hiệu dữ liệu vì vậy chỉ có một đích, và chuỗi logic dài nhất nằm gọn trong một PE, gồm bộ nhân $8 \times 8$, bộ cộng 32 bit và mux \sig{first} (Đoạn mã~\ref{lst:sa_pe}). Chuỗi này không đổi khi lưới tăng từ $8 \times 8$ lên $16 \times 16$. Đây là lý do systolic array được dùng cho khối nhân ma trận của những bộ tăng tốc rất lớn như TPU, với 65\,536 bộ MAC 8 bit~\cite{jouppi17}. Cái giá phải trả gồm 694 bit thanh ghi ở tầng đầu vào và chuỗi skew, cùng độ trễ để dữ liệu đi qua lưới. Phần trễ này cộng với độ trễ VPU tạo thành 23 chu kỳ cố định trong công thức~(\ref{eq:sa_t}), và mỗi lượt tính chỉ chịu một lần.
 
 \subsubsection{Kiểu dataflow}
 
-Trong mảng systolic, mỗi PE có thể giữ yên một trong ba đại lượng: kết quả C (output-stationary, OS), trọng số B (weight-stationary, WS) hoặc dữ liệu vào A (input-stationary, IS)~\cite{chen16,samajdar18}. Đại lượng không được giữ yên phải chảy qua lưới. Bảng~\ref{tab:sa_dataflow} so OS với WS trên cùng lưới $8 \times 8$ và cùng tile $32 \times 32 \times 32$. IS đối xứng với WS, chỉ đổi vai trò của A và B.
+Trong systolic array, mỗi PE có thể giữ yên một trong ba đại lượng: kết quả C (output-stationary, OS), trọng số B (weight-stationary, WS) hoặc dữ liệu vào A (input-stationary, IS)~\cite{chen16,samajdar18}. Đại lượng không được giữ yên phải chảy qua lưới. Bảng~\ref{tab:sa_dataflow} so OS với WS trên cùng lưới $8 \times 8$ và cùng tile $32 \times 32 \times 32$. IS đối xứng với WS, chỉ đổi vai trò của A và B.
 
 \begin{table}[htbp]
 \centering
@@ -248,7 +248,7 @@ Nạp lại phần tử giữ yên & không & 16 lần nạp khối $8 \times 8$
 
 Với WS, mỗi khối $8 \times 8$ của B chỉ đóng góp 8 trong 32 số hạng của một phần tử C. Tile $32 \times 32 \times 32$ có $4 \times 4 = 16$ khối B, nên lưới đẩy ra $16 \times 32 \times 8 = 4096$ tổng riêng phần. Các tổng này phải được cộng dồn ngoài lưới thành 1024 giá trị cuối. Con số khoảng 57 bit của PE WS gồm trọng số 8 bit, một trọng số nạp trước 8 bit để không dừng lưới khi đổi khối, A 8 bit, tổng riêng phần 32 bit và cờ hợp lệ.
 
-OS phù hợp với thiết kế này vì hai lý do. Thứ nhất, $K \le 32$ trong một tile nên cả tổng tích lũy nằm gọn trong PE, và tổng chỉ rời PE một lần khi đã đủ. Lưu lượng ra khỏi lưới vì thế giảm 4 lần, và không cần bộ cộng dồn ngoài lưới. Thứ hai, VPU cộng \textit{bias}, lượng tử hóa và ReLU trên tổng cuối, nên nhận thẳng từng row segment từ khối xả mà không phải chờ cộng dồn. Phần phải trả là 64 bit thanh ghi \sig{acc} và \sig{res} trong mỗi PE, tổng cộng 4096 bit cho cả lưới, cùng cổng xả 256 bit.
+OS phù hợp với thiết kế này vì hai lý do. Thứ nhất, $K \le 32$ trong một tile nên cả tổng tích lũy nằm gọn trong PE, và tổng chỉ rời PE một lần khi đã đủ. Lưu lượng ra khỏi lưới vì thế giảm 4 lần, và không cần bộ cộng dồn ngoài lưới. Thứ hai, VPU cộng bias, lượng tử hóa và ReLU trên tổng cuối, nên nhận thẳng từng row segment từ khối xả mà không phải chờ cộng dồn. Phần phải trả là 64 bit thanh ghi \sig{acc} và \sig{res} trong mỗi PE, tổng cộng 4096 bit cho cả lưới, cùng cổng xả 256 bit.
 
 \subsubsection{Kích thước lưới}
 
@@ -282,9 +282,9 @@ Cổng xả sang VPU (bit) & 128 & 256 & 512 \\
 
 \subsubsection{Lịch cố định hay handshake}
 
-Phương án phổ biến khi ghép các khối là dùng handshake valid/ready: khối nhận báo chưa sẵn sàng thì khối gửi dừng lại. Với một mảng systolic, dừng nghĩa là mọi thanh ghi dữ liệu của lưới, chuỗi skew và khối xả cùng giữ nguyên trong chu kỳ đó. Riêng lưới và \sig{gemm_skew} đã có khoảng 6000 bit thanh ghi. Tín hiệu stall vì thế phải được tính từ \sig{ready} của VPU rồi tới khoảng 6000 đích trong cùng một chu kỳ, và mỗi thanh ghi cần thêm một đầu vào cho phép. Đây chính là loại đường tỏa rộng mà mảng systolic tránh được ở đường dữ liệu.
+Phương án phổ biến khi ghép các khối là dùng handshake valid/ready: khối nhận báo chưa sẵn sàng thì khối gửi dừng lại. Với một systolic array, dừng nghĩa là mọi thanh ghi dữ liệu của lưới, chuỗi skew và khối xả cùng giữ nguyên trong chu kỳ đó. Riêng lưới và \sig{gemm_skew} đã có khoảng 6000 bit thanh ghi. Tín hiệu stall vì thế phải được tính từ \sig{ready} của VPU rồi tới khoảng 6000 đích trong cùng một chu kỳ, và mỗi thanh ghi cần thêm một đầu vào cho phép. Đây chính là loại đường tỏa rộng mà systolic array tránh được ở đường dữ liệu.
 
-Thiết kế không dùng handshake vì handshake không mang lại thêm hiệu năng ở đây. SPM luôn trả dữ liệu sau đúng 1 chu kỳ, còn VPU nhận một row segment mỗi chu kỳ, nên không có lúc nào phải dừng. Lịch cố định còn cho phép tính trước chu kỳ của mọi lần đọc SPM, mọi row segment ra VPU và \sig{o_pe_done} bằng công thức~(\ref{eq:sa_t}), và chính công thức này được dùng để so với phần cứng ở mục~\ref{sec:sa_perf}. Điều kiện đi kèm là SPM và VPU phải giữ đúng độ trễ cố định, và Main FSM phải giao bank SPM sao cho không có xung đột.
+Thiết kế không dùng handshake vì ở đây handshake không làm tăng hiệu năng. SPM luôn trả dữ liệu sau đúng 1 chu kỳ, còn VPU nhận một row segment mỗi chu kỳ, nên không có lúc nào phải dừng. Lịch cố định còn cho phép tính trước chu kỳ của mọi lần đọc SPM, mọi row segment ra VPU và \sig{o_pe_done} bằng công thức~(\ref{eq:sa_t}), và chính công thức này được dùng để so với phần cứng ở mục~\ref{sec:sa_perf}. Điều kiện đi kèm là SPM và VPU phải giữ đúng độ trễ cố định, và Main FSM phải giao bank SPM sao cho không có xung đột.
 
 Lịch cố định cũng là lý do mỗi tile chiếm ít nhất 8 chu kỳ. Khi $K = 4$, một nửa số chu kỳ đọc bị bỏ trống. Theo công thức~(\ref{eq:sa_t}), tile $(32, 32, 4)$ mất $15 \cdot 8 + 4 + 23 = 147$ chu kỳ, trong khi nếu mỗi tile chỉ chiếm 4 chu kỳ thì chỉ cần $15 \cdot 4 + 4 + 23 = 87$ chu kỳ. Bỏ khoảng trống này cần thêm một tầng thanh ghi kết quả và một cổng xả thứ hai. Trong khi đó chỉ có $K = 4$ chịu thiệt, nên thiết kế chấp nhận khoảng trống.
 

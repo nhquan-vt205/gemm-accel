@@ -3,9 +3,9 @@
 
 \subsubsection{Môi trường kiểm chứng}
 
-Testbench unit của Register File kiểm tra giao thức AXI4-Lite và các chức năng của Register File, gồm xử lý lệnh, lưu địa chỉ tác vụ và cập nhật trạng thái. Testbench tạo các tín hiệu vào thay cho Main FSM, gồm xung kết thúc, mã lỗi, hoạt động của từng pha và các tín hiệu reset mềm.
+Testbench unit của Register File kiểm tra giao thức AXI4-Lite và các chức năng của Register File, gồm xử lý lệnh, lưu địa chỉ tác vụ và cập nhật trạng thái. Testbench tạo các tín hiệu vào thay cho Main FSM, gồm xung kết thúc, mã lỗi, cờ đang chạy của từng pha và các tín hiệu soft reset.
 
-Mô hình tạo giao dịch (\textit{Bus Functional Model}, BFM) mô phỏng AXI4-Lite Master thay cho CPU. Mỗi kênh có một hàng đợi riêng, cho phép AW và W đến lệch nhau từ 0 đến 3 chu kỳ theo cả hai thứ tự. BFM còn thay đổi thời điểm đưa BREADY và RREADY lên 1 để kiểm tra khả năng giữ phản hồi khi Master chưa sẵn sàng. Testbench dùng các hàng đợi này thay cho cấu trúc \sig{fork...join} đặt trong vòng lặp. Với Verilator~5.020 và tùy chọn \texttt{-\/-timing}, cấu trúc đó làm mô phỏng dừng bất thường hoặc bị treo; lỗi tái hiện được bằng một module độc lập trên cả GCC~11.4 và GCC~13.3.
+Mô hình tạo giao dịch (Bus Functional Model - BFM) mô phỏng AXI4-Lite Master thay cho CPU. Mỗi kênh có một hàng đợi riêng, cho phép AW và W đến lệch nhau từ 0 đến 3 chu kỳ theo cả hai thứ tự. BFM còn thay đổi thời điểm đưa BREADY và RREADY lên 1 để kiểm tra khả năng giữ phản hồi khi Master chưa sẵn sàng. Testbench dùng các hàng đợi này thay cho cấu trúc \sig{fork...join} đặt trong vòng lặp. Với Verilator~5.020 và tùy chọn \texttt{-\/-timing}, cấu trúc đó làm mô phỏng dừng bất thường hoặc bị treo; lỗi tái hiện được bằng một module độc lập trên cả GCC~11.4 và GCC~13.3.
 
 Mô hình tham chiếu tính giá trị bốn bộ đếm PERF từ các tín hiệu trên cổng ở mỗi chu kỳ. Tại cạnh handshake AR, mô hình lưu giá trị kỳ vọng trước khi bộ đếm tăng hoặc bị xóa. Bộ đối chiếu kết quả (scoreboard) so sánh giá trị này với \sig{s_axi_rdata} khi kênh R hoàn tất handshake. Trong thời gian chờ RREADY, các bộ đếm nội bộ vẫn có thể tăng nhưng dữ liệu đọc không được thay đổi.
 
@@ -18,7 +18,7 @@ Bảng~\ref{tab:rf_sva} tổng hợp các điều kiện kiểm tra bằng Syste
 \begingroup\footnotesize
 \begin{tabular}{@{}L{0.24} L{0.76}@{}}
 \toprule
-\textbf{Nhóm kiểm tra} & \textbf{Điều kiện kiểm tra} \\
+\textbf{Group} & \textbf{Checked condition} \\
 \midrule
 Giao thức AXI4-Lite & \sig{bvalid} giữ tới khi có \sig{bready}; \sig{rvalid} và \sig{rdata} giữ khi chưa có \sig{rready}; \sig{bresp = rresp = OKAY}; khi B chờ nhận thì \sig{awready = wready = 0}; khi R chờ nhận thì \sig{arready = 0}. \\
 Lệnh và trạng thái & \sig{o_start_pulse} chỉ phát khi chu kỳ trước không bận và không có \sig{i_soft_busy}, \sig{i_soft_clr}, \sig{o_soft_req}; tối đa một trong ba cờ BUSY, DONE và ERROR bằng 1; địa chỉ tác vụ ổn định qua các chu kỳ bận liên tiếp; không đồng thời \sig{o_start_pulse} và \sig{o_soft_req}; \sig{ERR_CODE} $\le 4$ và khác 0 thì ERROR = 1; hai xung lệnh dài đúng một chu kỳ và cùng chu kỳ với \sig{bvalid}. \\
@@ -47,35 +47,35 @@ Mỗi bộ dữ liệu được mô phỏng với ba cấu hình độ trễ c�
 \caption{Tổng hợp testcase và kết quả kiểm thử \sig{gemm_register_file}}
 \label{tab:rf_tc_summary} \\
 \toprule
-\textbf{Testcase} & \textbf{Chức năng kiểm tra} & \textbf{Nội dung kiểm thử} & \textbf{Kết quả} \\
+\textbf{Testcase} & \textbf{Function} & \textbf{Case} & \textbf{Result} \\
 \midrule
 \endfirsthead
 \caption[]{Tổng hợp testcase và kết quả kiểm thử \sig{gemm_register_file} (tiếp theo)} \\
 \toprule
-\textbf{Testcase} & \textbf{Chức năng kiểm tra} & \textbf{Nội dung kiểm thử} & \textbf{Kết quả} \\
+\textbf{Testcase} & \textbf{Function} & \textbf{Case} & \textbf{Result} \\
 \midrule
 \endhead
 \bottomrule
 \endfoot
 \sig{TC_RF_001} & Reset & Giá trị reset của mọi thanh ghi; reset bất đồng bộ khi đang bận, khi B hoặc R đang chờ nhận, khi mới nhận AW hoặc W. & 5/5 PASS \\
 \sig{TC_RF_002} & \sig{DESC_PTR} & Đọc và ghi dữ liệu 32 bit với 16 mẫu byte strobe; không phát \sig{o_start_pulse}, không đổi \sig{o_cfg_desc_ptr}. & 5/5 PASS \\
-\sig{TC_RF_003} & Thanh ghi chỉ đọc & Ghi vào thanh ghi RO, word dự trữ, offset ngoài bản đồ; phản hồi \sig{OKAY} và không đổi giá trị nào. & 5/5 PASS \\
+\sig{TC_RF_003} & Read-only registers & Ghi vào thanh ghi RO, word dự trữ, offset ngoài bản đồ; phản hồi \sig{OKAY} và không đổi giá trị nào. & 5/5 PASS \\
 \sig{TC_RF_004} & \sig{START} & Chấp nhận khi không bận, thời điểm phát xung, ghi \sig{DESC_PTR} khi bận, \sig{START} lần hai lấy địa chỉ mới. & 5/5 PASS \\
-\sig{TC_RF_005} & \sig{START} bị từ chối & \sig{START} khi bận và khi \sig{i_soft_busy = 1}; không phát \sig{o_start_pulse}, không đổi trạng thái. & 5/5 PASS \\
-\sig{TC_RF_006} & Giải mã \sig{CTRL} & \sig{SOFT_RESET}, cả hai bit, \sig{wstrb[0] = 0}, bit dự trữ, \sig{SOFT_RESET} khi bận; \sig{DESC_PTR} giữ qua reset mềm. & 5/5 PASS \\
+\sig{TC_RF_005} & \sig{START} rejected & \sig{START} khi bận và khi \sig{i_soft_busy = 1}; không phát \sig{o_start_pulse}, không đổi trạng thái. & 5/5 PASS \\
+\sig{TC_RF_006} & \sig{CTRL} decode & \sig{SOFT_RESET}, cả hai bit, \sig{wstrb[0] = 0}, bit dự trữ, \sig{SOFT_RESET} khi bận; \sig{DESC_PTR} giữ qua soft reset. & 5/5 PASS \\
 \sig{TC_RF_007} & DONE & Cờ DONE giữ tới lệnh \sig{START} sau, \sig{DESC_DONE_CNT}, PERF không đếm khi không bận. & 5/5 PASS \\
 \sig{TC_RF_008} & ERROR & \sig{ERR_CODE} 1 tới 4, \sig{ERR_DESC_ADDR}; \sig{START} mới đưa về BUSY với \sig{ERR_CODE = 0}. & 5/5 PASS \\
-\sig{TC_RF_009} & Reset mềm & \sig{STATUS} đọc ra \sig{0x0000_0002} khi \sig{i_soft_busy = 1}; \sig{i_soft_clr} xóa trạng thái và PERF; ưu tiên \sig{i_soft_clr} trên DONE và trên \sig{START}. & 5/5 PASS \\
+\sig{TC_RF_009} & Soft reset & \sig{STATUS} đọc ra \sig{0x0000_0002} khi \sig{i_soft_busy = 1}; \sig{i_soft_clr} xóa trạng thái và PERF; ưu tiên \sig{i_soft_clr} trên DONE và trên \sig{START}. & 5/5 PASS \\
 \sig{TC_RF_010} & PERF & Đếm theo lịch pha (14, 5, 6, 2). Đọc khi bận, giữ RREADY bằng 0 và cho AR hoàn tất handshake cùng cạnh với \sig{i_soft_clr}. & 5/5 PASS \\
-\sig{TC_RF_011} & PERF bão hòa & Đặt trước bộ đếm gần giá trị bão hòa bằng \sig{force}; ba bộ đếm giữ \sig{0xFFFF_FFFF}, \sig{START} mới xóa về 0. & 5/5 PASS \\
-\sig{TC_RF_012} & Đọc ghi cùng chu kỳ & AR hoàn tất handshake cùng cạnh với \sig{wr_fire} trả giá trị cũ. AR cùng cạnh với \sig{o_start_pulse} trả \sig{PERF_TOTAL} bằng 0. & 5/5 PASS \\
-\sig{TC_RF_013} & Lệch AW/W & 16 cặp độ trễ từ 0 đến 3 chu kỳ. AW trước 6 lần, W trước 6 lần, cùng cạnh 4 lần. & 5/5 PASS \\
-\sig{TC_RF_014} & Giữ phản hồi B & \sig{bready = 0} trong 5 chu kỳ khi lệnh ghi thứ hai đã sẵn sàng; không mất lệnh. & 5/5 PASS \\
-\sig{TC_RF_015} & Giữ phản hồi R & \sig{rvalid}, \sig{rdata} giữ nguyên, \sig{arready = 0}; ghi đè thanh ghi đang chờ đọc. & 5/5 PASS \\
-\sig{TC_RF_016} & Thông lượng & \sig{bready = rready = 1}; ghi 3 chu kỳ mỗi lệnh, đọc 2 chu kỳ mỗi lệnh. & 5/5 PASS \\
-\sig{TC_RF_017} & Giải mã địa chỉ & Bit \sig{[31:12]} và \sig{[1:0]} bị bỏ qua cho \sig{CTRL}, \sig{STATUS}, \sig{HW_CONFIG}, \sig{DESC_PTR}. & 5/5 PASS \\
-\sig{TC_RF_018} & Ngẫu nhiên theo \sig{SEED} & 150 thao tác ghi, đọc và sự kiện thay cho Main FSM; mọi lần đọc khớp mô hình. & 5/5 PASS \\
-\sig{random_s101} tới\newline \sig{random_s103} ($\times 3$) & Ngẫu nhiên có ràng buộc & 3 bộ dữ liệu $\times$ 3 \sig{SEED}; kiểm thêm số xung \sig{o_start_pulse}, \sig{o_soft_req} và giá trị \sig{o_cfg_desc_ptr} sau mỗi lệnh ghi. & 9/9 PASS \\
+\sig{TC_RF_011} & PERF saturation & Đặt trước bộ đếm gần giá trị bão hòa bằng \sig{force}; ba bộ đếm giữ \sig{0xFFFF_FFFF}, \sig{START} mới xóa về 0. & 5/5 PASS \\
+\sig{TC_RF_012} & Same-cycle read/write & AR hoàn tất handshake cùng cạnh với \sig{wr_fire} trả giá trị cũ. AR cùng cạnh với \sig{o_start_pulse} trả \sig{PERF_TOTAL} bằng 0. & 5/5 PASS \\
+\sig{TC_RF_013} & AW/W skew & 16 cặp độ trễ từ 0 đến 3 chu kỳ. AW trước 6 lần, W trước 6 lần, cùng cạnh 4 lần. & 5/5 PASS \\
+\sig{TC_RF_014} & B response hold & \sig{bready = 0} trong 5 chu kỳ khi lệnh ghi thứ hai đã sẵn sàng; không mất lệnh. & 5/5 PASS \\
+\sig{TC_RF_015} & R response hold & \sig{rvalid}, \sig{rdata} giữ nguyên, \sig{arready = 0}; ghi đè thanh ghi đang chờ đọc. & 5/5 PASS \\
+\sig{TC_RF_016} & Throughput & \sig{bready = rready = 1}; ghi 3 chu kỳ mỗi lệnh, đọc 2 chu kỳ mỗi lệnh. & 5/5 PASS \\
+\sig{TC_RF_017} & Address decode & Bit \sig{[31:12]} và \sig{[1:0]} bị bỏ qua cho \sig{CTRL}, \sig{STATUS}, \sig{HW_CONFIG}, \sig{DESC_PTR}. & 5/5 PASS \\
+\sig{TC_RF_018} & Random by \sig{SEED} & 150 thao tác ghi, đọc và tín hiệu giả lập Main FSM; mọi lần đọc khớp mô hình. & 5/5 PASS \\
+\sig{random_s101} tới\newline \sig{random_s103} ($\times 3$) & Constrained random & 3 bộ dữ liệu $\times$ 3 \sig{SEED}; kiểm thêm số xung \sig{o_start_pulse}, \sig{o_soft_req} và giá trị \sig{o_cfg_desc_ptr} sau mỗi lệnh ghi. & 9/9 PASS \\
 Lint & Phân tích tĩnh & \texttt{verilator -{}-lint-only -Wall} trên toàn bộ RTL qua module top, 0 cảnh báo cho \sig{gemm_register_file}. & PASS \\
 Kiểm thử đột biến (testcase có hướng) & Khả năng phát hiện lỗi & 14 biến thể RTL, tắt SVA trong RTL. & 14/14 bị phát hiện \\
 Kiểm thử đột biến (bộ ngẫu nhiên) & Khả năng phát hiện lỗi & 4 biến thể RTL, chạy 3 bộ dữ liệu Python. & 4/4 bị phát hiện \\
@@ -83,14 +83,14 @@ Kiểm thử đột biến (PERF) & Đọc khi BUSY & Ép từng nhánh đọc P
 \end{longtable}
 \endgroup
 
-Kiểm thử đột biến (\textit{mutation testing}) đưa từng lỗi có chủ đích vào một bản sao RTL rồi chạy lại các testcase. Trong nhóm thứ nhất, SVA bên trong RTL được tắt để đánh giá khả năng phát hiện lỗi của testbench. Mỗi biến thể được chạy với testcase có hướng tương ứng và với \sig{TC_RF_018}. Các testcase có hướng phát hiện cả 14 biến thể, còn riêng \sig{TC_RF_018} với \sig{SEED = 1} phát hiện 10/14. Trong nhóm thứ hai, SVA được bật và bốn biến thể khác được chạy với ba bộ dữ liệu Python. Mỗi biến thể bị ít nhất hai trong ba bộ dữ liệu phát hiện.
+Kiểm thử đột biến (mutation testing) đưa từng lỗi có chủ đích vào một bản sao RTL rồi chạy lại các testcase. Trong nhóm thứ nhất, SVA bên trong RTL được tắt để đánh giá khả năng phát hiện lỗi của testbench. Mỗi biến thể được chạy với testcase có hướng tương ứng và với \sig{TC_RF_018}. Các testcase có hướng phát hiện cả 14 biến thể, còn riêng \sig{TC_RF_018} với \sig{SEED = 1} phát hiện 10/14. Trong nhóm thứ hai, SVA được bật và bốn biến thể khác được chạy với ba bộ dữ liệu Python. Mỗi biến thể bị ít nhất hai trong ba bộ dữ liệu phát hiện.
 
 \Needspace{8\baselineskip}
 Nhóm thứ ba kiểm tra riêng đường đọc PERF khi BUSY. Trong mỗi bản sao, một nhánh đọc trả về \sig{0xDEAD_BEEF} khi \sig{busy_flag = 1}, và ca \sig{TC_RF_010} phát hiện cả bốn lỗi. Các kết quả này chỉ phản ánh khả năng phát hiện những biến thể đã thử, chưa đủ để kết luận testbench phát hiện được mọi lỗi thiết kế.
 
-Để kiểm tra giá trị đọc của các bộ đếm trong khi tác vụ đang chạy, \sig{TC_RF_010} lần lượt đọc \sig{PERF_TOTAL}, \sig{PERF_LOAD}, \sig{PERF_COMPUTE} và \sig{PERF_STORE} trên RTL gốc. Trước chuỗi đọc, bốn bộ đếm có giá trị tương ứng là 4, 3, 2 và 0. Do ba pha vẫn hoạt động trong quá trình đọc, giá trị trả về phụ thuộc vào thời điểm handshake AR của từng lần đọc. Mỗi lần đọc kéo dài chín chu kỳ, gồm hai chu kỳ trễ AR, một chu kỳ handshake AR, năm chu kỳ chờ nhận R và một chu kỳ handshake R. Bốn lần đọc tại các thời điểm khác nhau này lần lượt trả về 6, 14, 22 và 29. Tại lần handshake AR thứ hai, \sig{PERF_LOAD} đã tăng từ 3 lên $3+9+2=14$. Lần đọc thứ năm được gửi ngay, không có hai chu kỳ trễ AR, và handshake AR cùng cạnh với \sig{i_soft_clr}. TOTAL trả về giá trị trước khi xóa là $4+4\times9=40$, còn lần đọc kế tiếp trả về 0.
+Để kiểm tra giá trị đọc của các bộ đếm trong khi tác vụ đang chạy, \sig{TC_RF_010} lần lượt đọc \sig{PERF_TOTAL}, \sig{PERF_LOAD}, \sig{PERF_COMPUTE} và \sig{PERF_STORE} trên RTL gốc. Trước chuỗi đọc, bốn bộ đếm có giá trị tương ứng là 4, 3, 2 và 0. Do ba pha vẫn chạy trong lúc đọc, giá trị trả về phụ thuộc vào thời điểm handshake AR của từng lần đọc. Mỗi lần đọc kéo dài chín chu kỳ, gồm hai chu kỳ trễ AR, một chu kỳ handshake AR, năm chu kỳ chờ nhận R và một chu kỳ handshake R. Bốn lần đọc tại các thời điểm khác nhau này lần lượt trả về 6, 14, 22 và 29. Tại lần handshake AR thứ hai, \sig{PERF_LOAD} đã tăng từ 3 lên $3+9+2=14$. Lần đọc thứ năm được gửi ngay, không có hai chu kỳ trễ AR, và handshake AR cùng cạnh với \sig{i_soft_clr}. TOTAL trả về giá trị trước khi xóa là $4+4\times9=40$, còn lần đọc kế tiếp trả về 0.
 
-Bảng~\ref{tab:rf_cov_summary} thống kê các sự kiện trong 21 trên 99 lượt mô phỏng, gồm 18 testcase \sig{TC_RF} và ba bộ dữ liệu Python với \sig{SEED = 1}. Đây là tần suất xuất hiện của các tình huống kiểm thử, không phải kết quả đo độ bao phủ mã (\textit{code coverage}) hay tỷ lệ bao phủ toàn bộ trạng thái của RTL.
+Bảng~\ref{tab:rf_cov_summary} thống kê số lần gặp từng trường hợp trong 21 trên 99 lượt mô phỏng, gồm 18 testcase \sig{TC_RF} và ba bộ dữ liệu Python với \sig{SEED = 1}. Đây là tần suất xuất hiện của các tình huống kiểm thử, không phải kết quả đo độ bao phủ mã (code coverage) hay tỷ lệ bao phủ toàn bộ trạng thái của RTL.
 
 Trong 21 lượt này, có $128+122+203=453$ lệnh ghi đã nhận đủ địa chỉ và dữ liệu, còn kênh B hoàn tất 452 phản hồi. Lệnh còn lại nằm trong \sig{TC_RF_001}, nơi reset hủy phản hồi B đang chờ.
 
@@ -101,7 +101,7 @@ Trong 21 lượt này, có $128+122+203=453$ lệnh ghi đã nhận đủ địa
 \begingroup\footnotesize
 \begin{tabular}{@{}L{0.38} L{0.24} L{0.38}@{}}
 \toprule
-\textbf{Case} & \textbf{Số lần ghi nhận} & \textbf{Ý nghĩa kiểm chứng} \\
+\textbf{Case} & \textbf{Hits} & \textbf{Meaning} \\
 \midrule
 Lệnh ghi / đọc hoàn tất (handshake B / R) & 452 / 504 lần & Số giao dịch AXI4-Lite hoàn tất. \\
 AW trước / W trước / cùng cạnh & 128 / 122 / 203 lần & Mỗi lệnh được tính một lần khi cả AW và W đã handshake. \\
@@ -172,8 +172,8 @@ BFM lần lượt gửi tám lệnh ghi và tám lệnh đọc, đồng thời l
 \end{figure}
 
 \Needspace{12\baselineskip}
-\paragraph{5) Trạng thái trong quá trình reset mềm (\sig{TC_RF_009}).}
-\sig{TC_RF_009} kiểm tra sự khác nhau giữa giá trị \sig{STATUS} đọc được trong lúc reset mềm và thời điểm các cờ, bộ đếm thực sự bị xóa. Trong Hình~\ref{fig:rf_wave_soft}, tác vụ đầu kết thúc tại 105~ns với \sig{PERF_TOTAL = 2}. Testbench đặt \sig{i_soft_busy} từ 126 đến 146~ns. Tại cạnh AR 135~ns, \sig{STATUS} trả về \sig{0x0000_0002} dù \sig{done_flag} vẫn bằng 1. Tại 155~ns, CPU lại đọc được \sig{0x0000_0001}.
+\paragraph{5) Trạng thái trong quá trình soft reset (\sig{TC_RF_009}).}
+\sig{TC_RF_009} kiểm tra sự khác nhau giữa giá trị \sig{STATUS} đọc được trong lúc soft reset và thời điểm các cờ, bộ đếm thực sự bị xóa. Trong Hình~\ref{fig:rf_wave_soft}, tác vụ đầu kết thúc tại 105~ns với \sig{PERF_TOTAL = 2}. Testbench đặt \sig{i_soft_busy} từ 126 đến 146~ns. Tại cạnh AR 135~ns, \sig{STATUS} trả về \sig{0x0000_0002} dù \sig{done_flag} vẫn bằng 1. Tại 155~ns, CPU lại đọc được \sig{0x0000_0001}.
 
 Tại cạnh 175~ns, \sig{i_soft_clr} xóa DONE và PERF, còn \sig{DESC_PTR} và \sig{o_cfg_desc_ptr} vẫn giữ \sig{0x0000_9000}. Từ 216~ns, \sig{i_perf_load} lên 1 nhưng LOAD vẫn bằng 0 vì không có tác vụ đang chạy. Sau khi nhận \sig{START} tại 265~ns với địa chỉ \sig{0x0000_9100}, TOTAL và LOAD tăng đến 5. Tại 325~ns, \sig{i_soft_clr} xóa cả BUSY lẫn các bộ đếm. Như vậy, \sig{i_soft_busy} chỉ thay đổi giá trị đọc của STATUS, còn \sig{i_soft_clr} thực hiện xóa đồng bộ.
 
@@ -186,7 +186,7 @@ Tại cạnh 175~ns, \sig{i_soft_clr} xóa DONE và PERF, còn \sig{DESC_PTR} v�
 
 \Needspace{12\baselineskip}
 \paragraph{6) Bão hòa và xóa bộ đếm PERF (\sig{TC_RF_011}).}
-Để kiểm tra bão hòa, tại 96~ns testbench dùng \sig{force} đặt trước giá trị của TOTAL, LOAD, COMPUTE và STORE lần lượt bằng \sig{0xFFFF_FFFD}, \sig{0xFFFF_FFFF}, \sig{0xFFFF_FFFE} và 0. Cả ba pha hoạt động trong năm chu kỳ (Hình~\ref{fig:rf_wave_sat}). COMPUTE đạt cực đại tại 115~ns, TOTAL tại 125~ns. LOAD giữ nguyên mức cực đại trong khi STORE tăng đến 5.
+Để kiểm tra bão hòa, tại 96~ns testbench dùng \sig{force} đặt trước giá trị của TOTAL, LOAD, COMPUTE và STORE lần lượt bằng \sig{0xFFFF_FFFD}, \sig{0xFFFF_FFFF}, \sig{0xFFFF_FFFE} và 0. Cả ba pha chạy trong năm chu kỳ (Hình~\ref{fig:rf_wave_sat}). COMPUTE đạt cực đại tại 115~ns, TOTAL tại 125~ns. LOAD giữ nguyên mức cực đại trong khi STORE tăng đến 5.
 
 Sau DONE tại 165~ns, CPU đọc được \sig{0xFFFF_FFFF} ở ba bộ đếm đầu và 5 ở STORE. \sig{START} tại 355~ns xóa cả bốn bộ đếm. TOTAL tăng lên 1 tại 365~ns.
 

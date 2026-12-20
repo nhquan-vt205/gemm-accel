@@ -1,7 +1,7 @@
-\subsection{Mô tả sơ bộ chức năng và vai trò trong SoC}
+\subsection{Chức năng và giao diện}
 \label{sec:vpu_role}
 
-Sau khi systolic array $8\times 8$ (\sig{gemm_systolic_array}) tính xong một tile $C = A \times B$, các bộ tích lũy \sig{INT32} được xả ra theo row segment, mỗi chu kỳ $P = 8$ phần tử (bus 256 bit). Nếu ghi thẳng toàn bộ ma trận $C$ ở dạng \sig{INT32} về DRAM (\sig{i_post_en = 0}), ở kích thước tile tối đa $M = N = K = 32$, kênh ghi DMA phải phát 1024 beat, tức ít nhất 1024 chu kỳ, gần gấp đôi 535 chu kỳ tính của systolic array.
+Sau khi Systolic Array $8\times 8$ (\sig{gemm_systolic_array}) tính xong một tile $C = A \times B$, các bộ tích lũy \sig{INT32} được xả ra theo row segment, mỗi chu kỳ $P = 8$ phần tử (bus 256 bit). Nếu ghi thẳng toàn bộ ma trận $C$ ở dạng \sig{INT32} về DRAM (\sig{i_post_en = 0}), ở kích thước tile tối đa $M = N = K = 32$, kênh ghi DMA phải phát 1024 beat, tức ít nhất 1024 chu kỳ, gần gấp đôi 535 chu kỳ tính của Systolic Array.
 
 Khối \sig{gemm_vpu} (thực thể \sig{u_vpu}) nằm trên đường xả giữa \sig{u_array} và cổng ghi buffer C của SPM. Khi \sig{i_post_en = 1}, VPU làm năm bước trên từng row segment: cộng bias, nhân $M_0$, dịch phải làm tròn về $+\infty$, ReLU (tùy chọn) và kẹp về \sig{INT8}. Kết quả 8 bit làm số beat ghi ra DRAM giảm 4 lần (256 beat cho $32\times 32$). Khi \sig{i_post_en = 0}, VPU chạy bypass qua cùng pipeline và ghi \sig{INT32} vào buffer C.
 
@@ -17,9 +17,9 @@ Khối \sig{gemm_vpu} (thực thể \sig{u_vpu}) nằm trên đường xả gi�
 \caption{Danh sách cổng giao tiếp của \sig{gemm_vpu} (\sig{P = 8})}
 \label{tab:vpu_ports}
 \begingroup\footnotesize
-\begin{tabular}{@{}L{0.23} C{0.12} C{0.10} L{0.55}@{}}
+\begin{tabular}{@{}L{0.23} C{0.10} C{0.13} L{0.54}@{}}
 \toprule
-\textbf{Tên tín hiệu} & \textbf{Độ rộng} & \textbf{Hướng} & \textbf{Chức năng giao tiếp} \\
+\textbf{Signal} & \textbf{Width} & \textbf{Direction} & \textbf{Description} \\
 \midrule
 \multicolumn{4}{@{}l}{\textit{Nhóm 1: Clock và Reset}} \\
 \sig{clk}, \sig{rst_n} & 1, 1 & In & Clock hệ thống và tín hiệu reset bất đồng bộ mức thấp. \\
@@ -27,11 +27,11 @@ Khối \sig{gemm_vpu} (thực thể \sig{u_vpu}) nằm trên đường xả gi�
 \midrule
 \multicolumn{4}{@{}l}{\textit{Nhóm 2: Cấu hình job}} \\
 \sig{i_post_en} & 1 & In & Chọn chế độ: \sig{1} thực hiện hậu xử lý xuất \sig{INT8}, \sig{0} bypass xuất \sig{INT32}. \\
-\sig{i_relu_en} & 1 & In & Bật kẹp cận dưới tại $0$ (\textit{ReLU}) khi \sig{i_post_en = 1}. \\
-\sig{i_quant_m0} & 32 & In & Hệ số nhân lượng tử hóa tĩnh \sig{M0} dạng số nguyên có dấu 32-bit. \\
+\sig{i_relu_en} & 1 & In & Bật kẹp cận dưới tại $0$ (ReLU) khi \sig{i_post_en = 1}. \\
+\sig{i_quant_m0} & 32 & In & Hệ số nhân lượng tử hóa tĩnh \sig{M0} dạng số nguyên có dấu 32 bit. \\
 \sig{i_quant_shift} & 5 & In & Giá trị dịch phải phụ trợ \sig{sh} trong dải $0 \dots 31$ (tổng mức dịch $31 + sh$). \\
 \midrule
-\multicolumn{4}{@{}l}{\textit{Nhóm 3: Đầu vào row segment từ systolic array}} \\
+\multicolumn{4}{@{}l}{\textit{Nhóm 3: Đầu vào row segment từ Systolic Array}} \\
 \sig{i_row_valid} & 1 & In & Cờ báo dữ liệu một row segment 8 phần tử hợp lệ tại chu kỳ hiện tại. \\
 \sig{i_row_idx}, \sig{i_row_col} & 5, 5 & In & Chỉ số hàng ($0 \dots 31$) và chỉ số cột khởi đầu chia hết cho 8 (\sig{0, 8, 16, 24}). \\
 \sig{i_row_data} & 256 & In & Dữ liệu 8 phần tử \sig{INT32} đóng gói theo thứ tự lane từ thấp lên cao. \\
@@ -52,7 +52,7 @@ Khối \sig{gemm_vpu} (thực thể \sig{u_vpu}) nằm trên đường xả gi�
 \endgroup
 \end{table}
 
-\subsection{Các kỹ thuật thiết kế và cơ chế hoạt động của từng module}
+\subsection{Kiến trúc và hoạt động}
 \label{sec:vpu_arch}
 
 Khối \sig{gemm_vpu} gồm ba module (Hình~\ref{fig:vpu_arch}): \sig{gemm_vpu} giữ bốn tầng pipeline, chuyển metadata và đóng gói dữ liệu ra; \sig{gemm_vpu_lane} chứa ba tầng thanh ghi dữ liệu của một cột; \sig{gemm_vpu_requant} là mạch tổ hợp đổi tích 64 bit thành \sig{INT8} đã kẹp.
@@ -126,7 +126,7 @@ Khối \sig{gemm_vpu} gồm ba module (Hình~\ref{fig:vpu_arch}): \sig{gemm_vpu}
 
 \subsubsection{Đọc \sig{BIAS} tổ hợp ở chu kỳ \texorpdfstring{$D$}{D} (\sig{gemm_vpu})}
 
-Buffer BIAS trả dữ liệu sau 1 chu kỳ. Nếu lệnh đọc đi qua một flip-flop ở chu kỳ $D$ thì \sig{i_bias_rd_data} về ở $D+2$, và phải thêm thanh ghi giữ \sig{c1} hoặc tăng độ trễ khối lên 5 chu kỳ. \sig{gemm_vpu} vì vậy phát lệnh đọc bằng mạch tổ hợp ngay từ đầu vào (Đoạn mã~\ref{lst:vpu_bias_comb}):
+buffer BIAS trả dữ liệu sau 1 chu kỳ. Nếu lệnh đọc đi qua một flip-flop ở chu kỳ $D$ thì \sig{i_bias_rd_data} về ở $D+2$, và phải thêm thanh ghi giữ \sig{c1} hoặc tăng độ trễ khối lên 5 chu kỳ. \sig{gemm_vpu} vì vậy phát lệnh đọc bằng mạch tổ hợp ngay từ đầu vào (Đoạn mã~\ref{lst:vpu_bias_comb}):
 
 \begin{lstlisting}[caption={Đường tổ hợp đọc \sig{BIAS} và đóng gói dữ liệu trong \sig{gemm_vpu}},label={lst:vpu_bias_comb}]
 assign o_bias_rd_en  = i_row_valid && i_post_en;
@@ -138,7 +138,7 @@ assign lane_y_i32[32*c +: 32] = lane_y[c];
 o_c_wr_data <= i_post_en ? {{(24*P){1'b0}}, lane_y_i8} : lane_y_i32;
 \end{lstlisting}
 
-Ở chu kỳ $D$ (\sig{i_row_valid = 1}), \sig{o_bias_rd_en} và \sig{o_bias_rd_col} đọc 8 word bias, còn \sig{i_row_data} được chốt vào \sig{c1} ở cạnh cuối chu kỳ. Ở $D+1$, \sig{c1} và \sig{i_bias_rd_data} có mặt cùng lúc và đi thẳng vào bộ cộng của tầng V2. Đây là đường tổ hợp duy nhất từ cổng vào ra cổng ra của khối; đường này ngắn vì \sig{i_row_*} lấy từ thanh ghi ra của systolic array. Bảng~\ref{tab:vpu_pipe_align} cho từng tầng từ $D$ tới $D+4$.
+Ở chu kỳ $D$ (\sig{i_row_valid = 1}), \sig{o_bias_rd_en} và \sig{o_bias_rd_col} đọc 8 word bias, còn \sig{i_row_data} được chốt vào \sig{c1} ở cạnh cuối chu kỳ. Ở $D+1$, \sig{c1} và \sig{i_bias_rd_data} có mặt cùng lúc và đi thẳng vào bộ cộng của tầng V2. Đây là đường tổ hợp duy nhất từ cổng vào ra cổng ra của khối; đường này ngắn vì \sig{i_row_*} lấy từ thanh ghi ra của Systolic Array. Bảng~\ref{tab:vpu_pipe_align} cho từng tầng từ $D$ tới $D+4$.
 
 \begin{table}[htbp]
 \centering
@@ -147,13 +147,13 @@ o_c_wr_data <= i_post_en ? {{(24*P){1'b0}}, lane_y_i8} : lane_y_i32;
 \begingroup\footnotesize
 \begin{tabular}{@{}L{0.11} L{0.19} L{0.23} L{0.23} L{0.24}@{}}
 \toprule
-\textbf{Chu kỳ} & \textbf{Tầng xử lý} & \textbf{Valid \& Metadata} & \textbf{Datapath 8 lane} & \textbf{SRAM ngoài} \\
+\textbf{Cycle} & \textbf{Stage} & \textbf{Valid \& metadata} & \textbf{8-lane datapath} & \textbf{External SRAM} \\
 \midrule
 $D$ & Tổ hợp đầu vào & Lấy mẫu \sig{i_row_valid}, \sig{row/col/mask} & Đưa \sig{i_row_data} vào chân \sig{c1} & Phát \sig{o_bias_rd_en} \& \sig{o_bias_rd_col} \\
 $D+1$ & Tầng V1 (\sig{c1}) & Chốt \sig{vld1}, \sig{meta1} & \sig{c1} giữ ổn định kết quả \sig{INT32} & Nhận về \sig{i_bias_rd_data} đúng nhịp \\
 $D+2$ & Tầng V2 (\sig{acc2}) & Dịch sang \sig{vld2}, \sig{meta2} & Chốt \sig{acc2 = c1 + i_bias} (hoặc \sig{c1}) & Chưa tác động SRAM \\
-$D+3$ & Tầng V3 (\sig{prod3}) & Dịch sang \sig{vld3}, \sig{meta3} & Chốt tích 64-bit \sig{prod3 = acc2 * M0}; \sig{u_rq} cho \sig{lane_y} & Chưa tác động SRAM \\
-$D+4$ & Tầng V4 (\sig{o_c_wr}) & Xuất \sig{o_c_wr_en}, \sig{row/col/mask} & Chốt \sig{o_c_wr_data} (nén \sig{INT8} 64b hoặc \sig{INT32} 256b) & Ghi Buffer C tại cạnh lên cuối $D+4$ \\
+$D+3$ & Tầng V3 (\sig{prod3}) & Dịch sang \sig{vld3}, \sig{meta3} & Chốt tích 64 bit \sig{prod3 = acc2 * M0}; \sig{u_rq} cho \sig{lane_y} & Chưa tác động SRAM \\
+$D+4$ & Tầng V4 (\sig{o_c_wr}) & Xuất \sig{o_c_wr_en}, \sig{row/col/mask} & Chốt \sig{o_c_wr_data} (nén \sig{INT8} 64b hoặc \sig{INT32} 256b) & Ghi buffer C tại cạnh lên cuối $D+4$ \\
 \bottomrule
 \end{tabular}
 \endgroup
@@ -219,20 +219,20 @@ Job bypass (\sig{i_post_en = 0}) thường không nạp buffer BIAS, nên \sig{i
 Hệ số thực $M \in (0, 1)$ được biểu diễn bằng $M \approx M_0 / 2^{31+sh}$, với $M_0$ là số nguyên có dấu 32 bit và $sh \in \{0 \dots 31\}$ (mục~\ref{sec:luong_tu}). Mỗi phần tử $(i, j)$ đi qua bốn bước:
 \[
 \begin{aligned}
-acc &= C[i][j] + bias[j] && \text{(INT32 có dấu, \textit{wrap-around mod} } 2^{32}\text{)} \\
-prod &= acc \cdot M_0 && \text{(tích 64-bit có dấu, } |prod| \le 2^{62}\text{)} \\
-y &= (prod + 2^{30+sh}) \ggg (31+sh) && \text{(dịch số học 64-bit, \textit{round half-up} về } +\infty\text{)} \\
+acc &= C[i][j] + bias[j] && \text{(INT32 có dấu, wrap-around mod } 2^{32}\text{)} \\
+prod &= acc \cdot M_0 && \text{(tích 64 bit có dấu, } |prod| \le 2^{62}\text{)} \\
+y &= (prod + 2^{30+sh}) \ggg (31+sh) && \text{(dịch số học 64 bit, round half-up về } +\infty\text{)} \\
 Y[i][j] &= \min\big(\max(y,\ lo),\ 127\big) && \text{với } lo = (\sig{i_relu} \mathbin{?} 0 : -128)
 \end{aligned}
 \]
 
-Mọi phép cộng tích lũy, cả trong systolic array lẫn $C + bias$, đều tràn vòng (wrap-around). Bước kẹp về $[-128, 127]$ trong \sig{gemm_vpu_requant} là chỗ kẹp duy nhất trong thiết kế.
+Mọi phép cộng tích lũy, cả trong Systolic Array lẫn $C + bias$, đều tràn vòng (wrap-around). Bước kẹp về $[-128, 127]$ trong \sig{gemm_vpu_requant} là chỗ kẹp duy nhất trong thiết kế.
 
-Nếu hiện thực trực tiếp công thức $(prod + 2^{30+sh}) \ggg (31+sh)$, mỗi lane sẽ cần một bộ cộng 64-bit với hằng số dịch động $2^{30+sh}$ theo sau bởi một bộ dịch phải 64-bit đầy đủ. \sig{gemm_vpu_requant} làm hai bước trên 34 và 35 bit, cho kết quả khớp từng bit (Đoạn mã~\ref{lst:vpu_requant}):
+Nếu hiện thực trực tiếp công thức $(prod + 2^{30+sh}) \ggg (31+sh)$, mỗi lane sẽ cần một bộ cộng 64 bit với hằng số dịch động $2^{30+sh}$ theo sau bởi một bộ dịch phải 64 bit đầy đủ. \sig{gemm_vpu_requant} làm hai bước trên 34 và 35 bit, cho kết quả khớp từng bit (Đoạn mã~\ref{lst:vpu_requant}):
 
-\begin{lstlisting}[caption={Requantization hai bước 34-bit trong \sig{gemm_vpu_requant}},label={lst:vpu_requant}]
+\begin{lstlisting}[caption={Requantization hai bước 34 bit trong \sig{gemm_vpu_requant}},label={lst:vpu_requant}]
 assign hi34     = $signed(i_prod[63:30]);       // drop unused lower 30 bits
-assign t        = hi34 >>> i_sh;                // 34-bit arithmetic shift
+assign t        = hi34 >>> i_sh;                // 34 bit arithmetic shift
 assign t_plus_1 = $signed({t[33], t}) + 35'sd1; // round half-up (+inf)
 assign y        = $signed(t_plus_1[34:1]);      // divide by 2 (wiring only)
 assign lo       = i_relu ? 34'sd0 : -34'sd128;  // merge ReLU into lower bound
@@ -255,13 +255,13 @@ Bảng~\ref{tab:vpu_arith_ex} cho năm trường hợp: dương, âm, đúng n�
 \begingroup\footnotesize
 \begin{tabular}{@{}L{0.21} L{0.17} L{0.20} L{0.13} L{0.13} L{0.16}@{}}
 \toprule
-\textbf{Trường hợp} & \textbf{$acc,\ M_0,\ sh$} & \textbf{$prod$ (64-bit)} & \textbf{$t$ (34-bit)} & \textbf{$y$ (34-bit)} & \textbf{$Y$ (\sig{relu=1/0})} \\
+\textbf{Case} & \textbf{$acc,\ M_0,\ sh$} & \textbf{$prod$ (64 bit)} & \textbf{$t$ (34 bit)} & \textbf{$y$ (34 bit)} & \textbf{$Y$ (\sig{relu=1/0})} \\
 \midrule
 Dương bình thường & $442,\ M_0^*,\ 5$ & $759{.}350{.}217{.}756$ & $22$ & $11$ & $11\ /\ 11$ \\
 Âm bị ReLU chặn & $-81,\ M_0^*,\ 5$ & $-139{.}156{.}940{.}358$ & $-5$ & $-2$ & $0\ /\ {-2}$ \\
 Đúng nửa dương ($+0{,}5$) & $prod=2^{30},\ sh=0$ & $+1{.}073{.}741{.}824$ & $+1$ & $+1$ & $1\ /\ 1$ \\
 Đúng nửa âm ($-0{,}5$) & $prod=-2^{30},\ sh=0$ & $-1{.}073{.}741{.}824$ & $-1$ & $0$ & $0\ /\ 0$ \\
-Cực trị tràn 32-bit & $-2^{31},\ -2^{31},\ 0$ & $+2^{62}$ & $+2^{32}$ & $+2^{31}$ & $127\ /\ 127$ \\
+Cực trị tràn 32 bit & $-2^{31},\ -2^{31},\ 0$ & $+2^{62}$ & $+2^{32}$ & $+2^{31}$ & $127\ /\ 127$ \\
 \bottomrule
 \end{tabular}
 \endgroup
@@ -274,7 +274,7 @@ Cực trị tràn 32-bit & $-2^{31},\ -2^{31},\ 0$ & $+2^{62}$ & $+2^{32}$ & $+2
 \begingroup\footnotesize\setlength{\tabcolsep}{3.5pt}
 \begin{tabular}{@{}C{0.08} R{0.08} R{0.08} R{0.08} R{0.21} R{0.08} R{0.06} R{0.06} L{0.27}@{}}
 \toprule
-\textbf{$(i, j)$} & \textbf{\sig{c1}} & \textbf{\sig{bias}} & \textbf{\sig{acc2}} & \textbf{\sig{prod3} (64-bit)} & \textbf{\sig{t}} & \textbf{\sig{y}} & \textbf{\sig{Y}} & \textbf{Word đóng gói \sig{INT8}} \\
+\textbf{$(i, j)$} & \textbf{\sig{c1}} & \textbf{\sig{bias}} & \textbf{\sig{acc2}} & \textbf{\sig{prod3} (64 bit)} & \textbf{\sig{t}} & \textbf{\sig{y}} & \textbf{\sig{Y}} & \textbf{Packed \sig{INT8} word} \\
 \midrule
 $(0,0)$ & $-58$ & $500$ & $442$ & $759{.}350{.}217{.}756$ & $22$ & $11$ & $11$ & \multirow{4}{=}{\sig{{0,0} = 0x000B_000B}} \\
 $(0,1)$ & $219$ & $-300$ & $-81$ & $-139{.}156{.}940{.}358$ & $-5$ & $-2$ & $0$ & \\
@@ -304,11 +304,11 @@ $(1,7)$ & $-3$ & $25$ & $22$ & $37{.}795{.}712{.}196$ & $1$ & $1$ & $1$ & \\
 
 Ở tầng V4 của \sig{gemm_vpu}, 8 giá trị \sig{lane_y[0..7]} được đóng gói theo chế độ:
 \begin{itemize}
-  \item \textbf{Chế độ bypass 32-bit (\sig{i_post_en = 0}):} Tám word 32 bit chiếm cả bus 256 bit \sig{o_c_wr_data}, \sig{o_c_wr_fmt = 0}, mỗi word ứng với một trong 8 cột liên tiếp của buffer C.
-  \item \textbf{Chế độ hậu xử lý 8-bit (\sig{i_post_en = 1}):} Tám byte kết quả nằm ở 64 bit thấp \sig{o_c_wr_data[63:0]} (lane $c$ ở \sig{[8c +: 8]}), \sig{o_c_wr_fmt = 1}, 192 bit cao \sig{[255:64]} bằng 0.
+  \item \textbf{Chế độ bypass 32 bit (\sig{i_post_en = 0}):} Tám word 32 bit chiếm cả bus 256 bit \sig{o_c_wr_data}, \sig{o_c_wr_fmt = 0}, mỗi word ứng với một trong 8 cột liên tiếp của buffer C.
+  \item \textbf{Chế độ hậu xử lý 8 bit (\sig{i_post_en = 1}):} Tám byte kết quả nằm ở 64 bit thấp \sig{o_c_wr_data[63:0]} (lane $c$ ở \sig{[8c +: 8]}), \sig{o_c_wr_fmt = 1}, 192 bit cao \sig{[255:64]} bằng 0.
 \end{itemize}
 
-Khi $N$ không chia hết cho 8, systolic array vẫn xả đủ 8 lane nhưng hạ \sig{i_row_mask[c]} ở các cột ngoài biên ($j_0 + c \ge N$). Mask đi qua \sig{meta1..meta3} tới \sig{o_c_wr_mask} và chặn ghi các ô đó trong buffer C. Các lane độc lập nên giá trị rác ở lane bị che không ảnh hưởng cột khác. VPU không có xung báo xong; systolic array dùng hằng \sig{gemm_pkg::VPU_LATENCY = 4}, chờ 4 chu kỳ sau row segment cuối $D_{\text{last}}$ rồi bật \sig{o_pe_done} ở $D_{\text{last}} + 5$. Cả hai module kiểm tra bằng \texttt{\$error} lúc elaboration rằng \sig{P == 8}, \sig{MUL_STAGES == 1} và \sig{LAT == gemm_pkg::VPU_LATENCY}.
+Khi $N$ không chia hết cho 8, Systolic Array vẫn xả đủ 8 lane nhưng hạ \sig{i_row_mask[c]} ở các cột ngoài biên ($j_0 + c \ge N$). Mask đi qua \sig{meta1..meta3} tới \sig{o_c_wr_mask} và chặn ghi các ô đó trong buffer C. Các lane độc lập nên giá trị rác ở lane bị che không ảnh hưởng cột khác. VPU không có xung báo xong; Systolic Array dùng hằng \sig{gemm_pkg::VPU_LATENCY = 4}, chờ 4 chu kỳ sau row segment cuối $D_{\text{last}}$ rồi bật \sig{o_pe_done} ở $D_{\text{last}} + 5$. Cả hai module kiểm tra bằng \texttt{\$error} lúc elaboration rằng \sig{P == 8}, \sig{MUL_STAGES == 1} và \sig{LAT == gemm_pkg::VPU_LATENCY}.
 
 \subsubsection{Reset, soft clear và assertion trong RTL}
 

@@ -3,7 +3,7 @@
 
 \subsubsection{Môi trường kiểm chứng}
 
-Testbench unit của VPU có hai lớp assertion: 6 assertion trong \sig{gemm_vpu} và bộ kiểm tra SVA chỉ nối vào cổng của DUT. Bộ kiểm tra ngoài có 13 assertion (6 về giao thức và định thời, 7 về giao tiếp với systolic array và SPM) và 7 \sig{cover property}, liệt kê ở Bảng~\ref{tab:vpu_sva}. Verilator 5.020 không hỗ trợ trễ nhiều chu kỳ trong \sig{property}, nên độ trễ 4 chu kỳ được theo dõi bằng thanh ghi dịch \sig{vld_sr}, giống \sig{sva_vld_sr} trong RTL. Scoreboard có mô hình tham chiếu viết bằng SystemVerilog, so từng bit mọi phần tử hợp lệ và kiểm giá trị sentinel ở các cột bị mask hoặc nằm ngoài $(M, N)$ trong mô hình SPM của testbench.
+Testbench unit của VPU có hai lớp assertion: 6 assertion trong \sig{gemm_vpu} và bộ kiểm tra SVA chỉ nối vào cổng của DUT. Bộ kiểm tra ngoài có 13 assertion (6 về giao thức và định thời, 7 về giao tiếp với Systolic Array và SPM) và 7 \sig{cover property}, liệt kê ở Bảng~\ref{tab:vpu_sva}. Verilator 5.020 không hỗ trợ trễ nhiều chu kỳ trong \sig{property}, nên độ trễ 4 chu kỳ được theo dõi bằng thanh ghi dịch \sig{vld_sr}, giống \sig{sva_vld_sr} trong RTL. Scoreboard có mô hình tham chiếu viết bằng SystemVerilog, so từng bit mọi phần tử hợp lệ và kiểm giá trị sentinel ở các cột bị mask hoặc nằm ngoài $(M, N)$ trong mô hình SPM của testbench.
 
 \begin{table}[htbp]
 \centering
@@ -12,13 +12,13 @@ Testbench unit của VPU có hai lớp assertion: 6 assertion trong \sig{gemm_vp
 \begingroup\footnotesize
 \begin{tabular}{@{}L{0.24} L{0.10} L{0.66}@{}}
 \toprule
-\textbf{Nhóm kiểm tra SVA} & \textbf{Số lượng} & \textbf{Nội dung bất biến và điều kiện giám sát} \\
+\textbf{SVA group} & \textbf{Count} & \textbf{Checked condition} \\
 \midrule
-Giao thức và định thời & 6 SVA & Căn lề cột \sig{i_row_col[2:0] == 0}; tính liên tục của \sig{i_row_mask}; cấm kích \sig{o_bias_rd_en} khi \sig{i_post_en = 0}; giữ ổn định cấu hình tác vụ suốt thời gian pipeline có dữ liệu; khớp \sig{o_c_wr_fmt == i_post_en}; khớp độ trễ \sig{LAT = 4} chu kỳ qua thanh ghi dịch \sig{vld_sr}. \\
+Giao thức và định thời & 6 SVA & Căn lề cột \sig{i_row_col[2:0] == 0}; tính liên tục của \sig{i_row_mask}; cấm kích \sig{o_bias_rd_en} khi \sig{i_post_en = 0}; giữ ổn định cấu hình job suốt thời gian pipeline có dữ liệu; khớp \sig{o_c_wr_fmt == i_post_en}; khớp độ trễ \sig{LAT = 4} chu kỳ qua thanh ghi dịch \sig{vld_sr}. \\
 \midrule
 Giao tiếp \& toàn vẹn dữ liệu & 7 SVA & Khớp \sig{o_bias_rd_en} và \sig{o_bias_rd_col} đúng chu kỳ $D$; zero-padding toàn bộ 192 bit cao \sig{o_c_wr_data[255:64]} khi xuất \sig{INT8}; trễ đồng bộ đúng 4 chu kỳ của metadata \sig{row}, \sig{col}, \sig{mask}; xóa tức thì \sig{o_c_wr_en} ngay chu kỳ sau \sig{i_soft_clr}; không xuất hiện \sig{X/Z} trên cổng ra sau reset. \\
 \midrule
-\sig{cover property} & 7 điểm & Ghi nhận đạt đủ cả bốn tổ hợp \sig{(i_post_en, i_relu_en)}, các testcase \sig{column mask} biên khác toàn phần (\sig{mask != 8'hFF}), chuỗi nạp liên tiếp không khoảng nghỉ (\textit{back-to-back}), và tình huống kích \sig{i_soft_clr} trùng lúc pipeline đang hoạt động. \\
+\sig{cover property} & 7 điểm & Ghi nhận đạt đủ cả bốn tổ hợp \sig{(i_post_en, i_relu_en)}, các testcase \sig{column mask} biên khác toàn phần (\sig{mask != 8'hFF}), chuỗi nạp liên tiếp không khoảng nghỉ (back-to-back), và tình huống kích \sig{i_soft_clr} trùng lúc pipeline còn dữ liệu. \\
 \bottomrule
 \end{tabular}
 \endgroup
@@ -33,27 +33,27 @@ Bộ testcase của VPU gồm 10 testcase có hướng (\sig{TC_VPU_001} tới \
 \caption{Tổng hợp testcase và kết quả kiểm thử \sig{gemm_vpu}}
 \label{tab:vpu_tc_summary} \\
 \toprule
-\textbf{Testcase} & \textbf{Chức năng kiểm tra} & \textbf{Nội dung kiểm thử} & \textbf{Kết quả} \\
+\textbf{Testcase} & \textbf{Function} & \textbf{Case} & \textbf{Result} \\
 \midrule
 \endfirsthead
 \caption[]{Tổng hợp testcase và kết quả kiểm thử \sig{gemm_vpu} (tiếp theo)} \\
 \toprule
-\textbf{Testcase} & \textbf{Chức năng kiểm tra} & \textbf{Nội dung kiểm thử} & \textbf{Kết quả} \\
+\textbf{Testcase} & \textbf{Function} & \textbf{Case} & \textbf{Result} \\
 \midrule
 \endhead
 \bottomrule
 \endfoot
-\sig{TC_VPU_001} & Reset \& Soft Clear & Reset bất đồng bộ khi pipeline đầy; kích \sig{i_soft_clr} lúc rảnh, có 1 tới 3 phần tử, và đầy 4 tầng trùng \sig{o_c_wr_en=1} lẫn \sig{i_row_valid=1}; phục hồi. & PASS (\sig{sva_err=0}) \\
-\sig{TC_VPU_002} & Định thời \& Bài mẫu & Chạy bài toán mẫu $2\times 8$ (Bảng~\ref{tab:vpu_2x8_ex}) ở cả \sig{POST_EN=1} lẫn \sig{POST_EN=0}, đối chiếu từng word và đường tổ hợp bias. & PASS (\sig{sva_err=0}) \\
-\sig{TC_VPU_003} & Chế độ Bypass & \sig{POST_EN=0}: kiểm cực trị \sig{INT32} ($-2^{31}, 2^{31}-1, 0, -1$), đảo \sig{i_relu_en}, tiêm giá trị rác vào \sig{i_bias_rd_data}, ma trận $32\times 32$. & PASS (\sig{sva_err=0}) \\
-\sig{TC_VPU_004} & Cực trị tràn 32-bit & Thử $acc = M_0 = -2^{31}$ qua $sh=0..31$ (kiểm tra ra đúng $Y=+127$), \textit{wrap-around} $acc \bmod 2^{32}$, và đảo dấu khi $M_0 < 0$. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_001} & Reset \& soft clear & Reset bất đồng bộ khi pipeline đầy; kích \sig{i_soft_clr} lúc rảnh, có 1 tới 3 phần tử, và đầy 4 tầng trùng \sig{o_c_wr_en=1} lẫn \sig{i_row_valid=1}; phục hồi. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_002} & Timing \& sample problem & Chạy bài toán mẫu $2\times 8$ (Bảng~\ref{tab:vpu_2x8_ex}) ở cả \sig{POST_EN=1} lẫn \sig{POST_EN=0}, đối chiếu từng word và đường tổ hợp bias. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_003} & Bypass mode & \sig{POST_EN=0}: kiểm cực trị \sig{INT32} ($-2^{31}, 2^{31}-1, 0, -1$), đảo \sig{i_relu_en}, tiêm giá trị rác vào \sig{i_bias_rd_data}, ma trận $32\times 32$. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_004} & 32-bit overflow extremes & Thử $acc = M_0 = -2^{31}$ qua $sh=0..31$ (kiểm tra ra đúng $Y=+127$), wrap-around $acc \bmod 2^{32}$, và đảo dấu khi $M_0 < 0$. & PASS (\sig{sva_err=0}) \\
 \sig{TC_VPU_005} & Round half-up & Kiểm toàn bộ các điểm chính xác nửa đơn vị $prod = \pm(2q+1)\cdot 2^{30+sh}$ và lân cận $prod \pm 1$ ($+0{,}5\rightarrow 1$, $-0{,}5\rightarrow 0$, $\pm 127{,}5$). & PASS (\sig{sva_err=0}) \\
-\sig{TC_VPU_006} & Dịch bit \& ReLU & Quét đủ 32 mức dịch $sh = 0\dots 31$ kết hợp \sig{RELU_EN} $\in \{0,1\}$ và chuỗi điểm biên kẹp $y \in \{-130\dots -127, -2\dots 2, 126\dots 129\}$. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_006} & Shift \& ReLU & Quét đủ 32 mức dịch $sh = 0\dots 31$ kết hợp \sig{RELU_EN} $\in \{0,1\}$ và chuỗi điểm biên kẹp $y \in \{-130\dots -127, -2\dots 2, 126\dots 129\}$. & PASS (\sig{sva_err=0}) \\
 \sig{TC_VPU_007} & Column mask & Phủ đủ 8 mặt nạ hợp lệ (\sig{8'h01..8'hFF}), bốn cột đầu \sig{j0=0,8,16,24}, tiêm dữ liệu nhiễu trên lane \sig{mask=0}, ma trận $1\times 4 \dots 32\times 32$. & PASS (\sig{sva_err=0}) \\
-\sig{TC_VPU_008} & Thông lượng \& Nhịp xả & Phát liên tục 128 row slice không khoảng trống ($32\times 32$), xen kẽ mẫu có khoảng trống, kiểm lịch xả tới \sig{pe_done = D_last+5}. & PASS (\sig{sva_err=0}) \\
-\sig{TC_VPU_009} & Chuỗi tác vụ liên tiếp & Chuyển chế độ liên hoàn (\sig{1/1} $\rightarrow$ \sig{0} $\rightarrow$ \sig{1/0} $\rightarrow$ \sig{1/1}) không reset ngay chu kỳ $D_{\text{last}}+5$, xác minh không lưu dư bão hòa. & PASS (\sig{sva_err=0}) \\
-\sig{TC_VPU_010} & Stress ngẫu nhiên SV & Ngẫu nhiên hóa nội bộ bằng SystemVerilog, xen kẽ \sig{i_soft_clr}, đổi chế độ, quét mặt nạ và tham số theo \sig{+SEED}. & PASS (\sig{sva_err=0}) \\
-\sig{random_s101} tới\newline \sig{random_s103} ($\times 3$) & Ngẫu nhiên có ràng buộc & 3 bộ vector $\times$ 3 \sig{seed} (\sig{1, 7, 13}), ép biên $M_0, sh$, \textit{wrap-around} $acc$, xen kẽ \textit{soft clear} và reset giữa tác vụ. & 9/9 PASS \\
+\sig{TC_VPU_008} & Throughput \& drain rate & Phát liên tục 128 row segment không khoảng trống ($32\times 32$), xen kẽ mẫu có khoảng trống, kiểm lịch xả tới \sig{pe_done = D_last+5}. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_009} & Back-to-back jobs & Chuyển chế độ liên hoàn (\sig{1/1} $\rightarrow$ \sig{0} $\rightarrow$ \sig{1/0} $\rightarrow$ \sig{1/1}) không reset ngay chu kỳ $D_{\text{last}}+5$, xác minh không lưu dư bão hòa. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_010} & SV random stress & Ngẫu nhiên hóa nội bộ bằng SystemVerilog, xen kẽ \sig{i_soft_clr}, đổi chế độ, quét mặt nạ và tham số theo \sig{+SEED}. & PASS (\sig{sva_err=0}) \\
+\sig{random_s101} tới\newline \sig{random_s103} ($\times 3$) & Constrained random & 3 bộ vector $\times$ 3 \sig{seed} (\sig{1, 7, 13}), ép biên $M_0, sh$, wrap-around $acc$, xen kẽ soft clear và reset giữa job. & 9/9 PASS \\
 Lint \& Neg-Elab & Phân tích tĩnh & \texttt{verilator -{}-lint-only -Wall} (0 cảnh báo); negative elaboration test \sig{P = 4} và \sig{MUL_STAGES = 2} bị chặn đúng lúc (\sig{rc = 1}). & PASS \\
 \end{longtable}
 \endgroup
@@ -65,11 +65,11 @@ Lint \& Neg-Elab & Phân tích tĩnh & \texttt{verilator -{}-lint-only -Wall} (0
 \begingroup\footnotesize
 \begin{tabular}{@{}L{0.42} L{0.20} L{0.38}@{}}
 \toprule
-\textbf{Hạng mục coverage} & \textbf{Mức đạt được} & \textbf{Ý nghĩa kiểm chứng} \\
+\textbf{Coverage item} & \textbf{Achieved} & \textbf{Meaning} \\
 \midrule
-Số lượt ghi row slice đối soát khớp từng bit & 12.134 row slice & Bảo đảm 0 sai lệch trên cả 8 lane dữ liệu và vùng sentinel. \\
+Số lượt ghi row segment đối soát khớp từng bit & 12.134 row segment & Bảo đảm 0 sai lệch trên cả 8 lane dữ liệu và vùng sentinel. \\
 Tổ hợp chế độ \sig{(i_post_en, i_relu_en)} & 4 / 4 tổ hợp & Bao phủ hậu xử lý có/không ReLU và chế độ bypass \sig{INT32}. \\
-Mức dịch requantization \sig{i_quant_shift} & 32 / 32 mức ($0\dots 31$) & Khẳng định đúng công thức rút gọn 34-bit ở mọi độ dịch. \\
+Mức dịch requantization \sig{i_quant_shift} & 32 / 32 mức ($0\dots 31$) & Khẳng định đúng công thức rút gọn 34 bit ở mọi độ dịch. \\
 \sig{column mask} hợp lệ và cột khởi đầu \sig{j0} & 8 / 8 mask; 4 / 4 cột & Bảo vệ nguyên vẹn các cột thừa khi ma trận không chia hết 8. \\
 Vùng saturation và ngữ cảnh \sig{i_soft_clr} & 4 / 4 vùng; 3 / 3 ngữ cảnh & Xác nhận kẹp $+127/-128/0$ và xóa pipeline khi đầy cả 4 tầng. \\
 \bottomrule
