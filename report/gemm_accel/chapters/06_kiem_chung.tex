@@ -228,7 +228,7 @@ Mỗi testcase top là dữ liệu thuần, gồm ảnh DRAM trước START, ả
 \sig{TC_TOP_012} & M, N, K bounds & Biên kích thước M, N, K trong một chuỗi năm job & Tile cuối thiếu hàng vẫn đúng, không ghi quá vùng C \\
 \sig{random_s101},\newline \sig{s202}, \sig{s303} & Constrained random & Mỗi bộ 7 chuỗi dài 1 \ldots 7 job do bộ sinh chuỗi tạo & Ảnh DRAM khớp mô hình tuần tự, \sig{STATUS} và \sig{DESC_DONE_CNT} đúng \\
 \sig{fault_s404}, \sig{s505} & Random AXI faults & Mỗi bộ 7 chuỗi, mỗi chuỗi một lỗi AXI ở job và kênh ngẫu nhiên & Đúng mã lỗi 2, 3 hoặc 4 và địa chỉ descriptor lỗi, job trước vẫn ghi đủ \\
-Quét cấu hình burst & Burst configuration sweep & \sig{TC_TOP_002}, \sig{003}, \sig{random_s202}, \sig{fault_s505} với \sig{MAX_BURST_BEATS} $= 1, 4, 64, 256$ và \sig{STALL_LVL} $= 0, 3$ & Kết quả không đổi theo cấu hình, chỉ số chu kỳ đổi \\
+Burst sweep & Burst configuration sweep & \sig{TC_TOP_002}, \sig{003}, \sig{random_s202}, \sig{fault_s505} với \sig{MAX_BURST_BEATS} $= 1, 4, 64, 256$ và \sig{STALL_LVL} $= 0, 3$ & Kết quả không đổi theo cấu hình, chỉ số chu kỳ đổi \\
 \end{longtable}
 \endgroup
 

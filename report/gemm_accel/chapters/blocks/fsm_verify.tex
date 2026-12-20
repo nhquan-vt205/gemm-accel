@@ -45,7 +45,7 @@ tra vẫn đang chạy.
 \sig{TC_FSM_012} & Reset races & Reset trùng lần ghi cuối thành công. Reset khi hai kênh bận và kênh ghi báo lỗi. & Tác vụ bị hủy không phát DONE hay ERROR. \\
 \sig{TC_FSM_013} & Reset with pending transfers & Reset khi không có tác vụ và trong FETCH, LOAD, tính, ghi của job $M=N=K=32$. & Không xóa khi còn burst hoặc phản hồi B, không chờ PE, mỗi lần chạy lại đều DONE. \\
 \sig{TC_FSM_014} & 4~KiB boundary & Hàng A, B, C và BIAS vượt biên 4\,KiB với INT32, INT8 và stride tới 65\,532 byte. & Đúng tham số lệnh và địa chỉ từng word, không burst nào vượt biên 4\,KiB. \\
-\sig{TC_FSM_015} & Same-cycle events & Ba job $M=N=K=32$, hai job sau dùng lại B. \sig{R_RB} trùng \sig{pe_done} của job trước. & Mỗi tác vụ có lần trùng cạnh, số lượt dùng bank B không đổi, B không bị nạp đè. \\
+\sig{TC_FSM_015} & Same-cycle \sig{R_RB} and \sig{pe_done} & Ba job $M=N=K=32$, hai job sau dùng lại B. \sig{R_RB} trùng \sig{pe_done} của job trước. & Mỗi tác vụ có lần trùng cạnh, số lượt dùng bank B không đổi, B không bị nạp đè. \\
 \sig{random_s101},\newline \sig{s202}, \sig{s303} & Constrained random & Mỗi bộ 14 chuỗi dài 1 đến 7 job, sinh từ mô hình lập lịch. & Đúng lệnh DMA, cấu hình PE, thứ tự ghi, \sig{STATUS} và PERF. \\
 \end{longtable}
 \endgroup
