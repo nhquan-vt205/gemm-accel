@@ -1,0 +1,447 @@
+\section{Thiết kế và kiểm chứng khối Register File}
+\label{chap:rf}
+
+\subsection{Chức năng và vai trò trong SoC}
+\label{sec:rf_role}
+
+Khối \sig{gemm_register_file} cho phép CPU điều khiển bộ tăng tốc và đọc trạng thái qua cơ chế ánh xạ thanh ghi vào không gian địa chỉ bộ nhớ (\textit{Memory-Mapped I/O}, MMIO). Trong Hình~\ref{fig:rf_soc_ctx}, CPU truy cập khối này qua giao diện AXI4-Lite Slave 32 bit. Vùng địa chỉ được cấp trong SoC rộng 4~KiB, từ \sig{0x6000_0000} đến \sig{0x6000_0FFF}.
+
+\begin{enumerate}
+  \item CPU tạo chuỗi descriptor trong DRAM và ghi địa chỉ đầu chuỗi vào \sig{DESC_PTR}.
+  \item CPU ghi giá trị \sig{0x4} vào \sig{CTRL} để yêu cầu \sig{START}. Nếu chấp nhận lệnh, Register File lưu địa chỉ tác vụ và phát xung khởi động đến Main FSM.
+  \item CPU đọc \sig{STATUS} để theo dõi BUSY, DONE và ERROR. Khi tác vụ kết thúc, CPU có thể đọc số descriptor đã hoàn tất, thông tin lỗi và các bộ đếm hiệu năng \sig{PERF_*}.
+\end{enumerate}
+
+\begin{figure}[H]
+\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[
+  font=\sffamily\small, >=Stealth,
+  unit/.style={draw=blue!52!black, fill=blue!4, rounded corners=2pt,
+    line width=.85pt, minimum width=2.75cm, minimum height=3.1cm,
+    align=center, inner sep=3pt},
+  external/.style={unit, draw=black!62, fill=black!3, minimum width=2.05cm},
+  bus/.style={draw=blue!52!black, line width=.95pt, ->},
+  control/.style={bus, draw=teal!68!black},
+  signal/.style={font=\footnotesize, align=center, inner sep=2pt}
+]
+  \node[external, minimum height=1.9cm] (cpu) at (0,0)
+    {\textbf{CPU}\\[3pt]\footnotesize RV32};
+  \node[unit] (axil) at (5.05,0)
+    {\sig{u_axil}\\[5pt]Giao tiếp\\AXI4-Lite};
+  \node[unit] (regs) at (11.45,0)
+    {\sig{u_regs}\\[5pt]Giải mã và\\trạng thái};
+  \node[unit, minimum height=1.18cm, minimum width=9.15cm, draw=teal!68!black, fill=teal!5]
+    (perf) at (8.25,-4.35) {\sig{u_perf}\\[2pt]Bốn bộ đếm hiệu năng 32 bit};
+  \node[external, minimum width=2.5cm] (fsm) at (18.1,0)
+    {\textbf{Main FSM}\\[4pt]\footnotesize Điều khiển\\\footnotesize tác vụ};
+
+  \node[fit=(axil)(regs)(perf), inner xsep=3.5mm, inner ysep=5mm, draw=black!55,
+    dashed, rounded corners=4pt, line width=.7pt] (rf) {};
+  \node[fill=white, inner xsep=6pt, font=\normalsize] at (rf.north)
+    {\sig{gemm_register_file} (\sig{u_regfile})};
+
+  \draw[bus,<->] (cpu.east) -- node[signal,above,pos=.44] {AXI4-Lite}
+    node[signal,below,pos=.44] {32 bit} (axil.west);
+  \draw[bus] ([yshift=6mm]axil.east) --
+    node[signal,above] {\sig{wr_fire}, \sig{wr_addr}\\\sig{wr_data}, \sig{wr_strb}}
+    ([yshift=6mm]regs.west);
+  \draw[bus] (axil.east) -- node[signal,above] {\sig{rd_addr}} (regs.west);
+  \draw[bus] ([yshift=-6mm]regs.west) --
+    node[signal,below] {\sig{rd_data}} ([yshift=-6mm]axil.east);
+
+  \draw[control] ([yshift=5mm]regs.east) --
+    node[signal,above,pos=.55] {\sig{o_start_pulse}\\\sig{o_soft_req}\\\sig{o_cfg_desc_ptr}}
+    ([yshift=5mm]fsm.west);
+  \draw[bus] ([yshift=-5mm]fsm.west) --
+    node[signal,below,pos=.45] {Trạng thái tác vụ\\Thông tin lỗi\\Reset mềm}
+    ([yshift=-5mm]regs.east);
+  \coordinate (count) at ([xshift=-11mm]regs.south);
+  \coordinate (enable) at ([xshift=11mm]regs.south);
+  \draw[control] (enable) --
+    node[signal,xshift=-11mm] {\sig{busy_flag}\\\sig{perf_clr}} (enable |- perf.north);
+  \draw[bus] (count |- perf.north) --
+    node[signal,left,xshift=-4mm] {\sig{perf_total}, \sig{perf_load}\\\sig{perf_comp}, \sig{perf_store}}
+    (count);
+  \draw[control] (fsm.south) |- node[signal,above,pos=.73]
+    {\sig{i_perf_load}\\\sig{i_perf_comp}\\\sig{i_perf_store}} (perf.east);
+\end{tikzpicture}
+\end{adjustbox}
+\caption{Kiến trúc Register File và các đường trao đổi dữ liệu, điều khiển}
+\label{fig:rf_soc_ctx}
+\end{figure}
+
+Bảng~\ref{tab:rf_map} dùng địa chỉ tương đối so với địa chỉ cơ sở. Với các giao dịch đã được SoC chuyển tới khối, bộ giải mã chỉ dùng các bit \sig{[11:2]} để chọn từ 32 bit. Việc bỏ qua \sig{[31:12]} và \sig{[1:0]} trong khối không mở rộng vùng MMIO của SoC.
+
+Phản hồi \sig{OKAY} xác nhận khối đã xử lý giao dịch bus. Chẳng hạn, nếu CPU ghi \sig{START} khi khối đang bận, khối vẫn trả \sig{OKAY} nhưng không phát xung khởi động mới.
+
+\begin{table}[H]
+\centering
+\caption{Bản đồ thanh ghi của \sig{gemm_register_file} (cơ sở \sig{0x6000_0000})}
+\label{tab:rf_map}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.12} L{0.20} L{0.08} L{0.60}@{}}
+\toprule
+\textbf{Offset} & \textbf{Tên} & \textbf{Kiểu} & \textbf{Hành vi} \\
+\midrule
+\sig{0x00} & \sig{CTRL} & W & Bit 2 yêu cầu \sig{START}, bit 1 yêu cầu \sig{SOFT_RESET}. Chỉ xử lý khi \sig{wstrb[0] = 1}. Nếu đặt cả hai bit, ưu tiên \sig{SOFT_RESET}. Đọc trả về 0. \\
+\sig{0x04} & \sig{STATUS} & RO & DONE ở bit 0, BUSY ở bit 1, ERROR ở bit 2 và \sig{ERR_CODE} ở các bit \sig{[7:4]}. Các bit khác bằng 0. Khi \sig{i_soft_busy = 1}, giá trị đọc là \sig{0x0000_0002}. \\
+\sig{0x28} & \sig{HW_CONFIG} & RO & Hằng \sig{0x1100_2008} gồm \sig{SPEC_VER}, \sig{MAX_DIM} = 32 và \sig{P} = 8 \\
+\sig{0x2C}..\newline\sig{0x38} & \sig{PERF_TOTAL}\newline\sig{PERF_LOAD}\newline\sig{PERF_COMPUTE}\newline\sig{PERF_STORE} & RO & Bộ đếm 32 bit bão hòa, đếm khi bận, về 0 khi chấp nhận \sig{START} hoặc khi soft clear \\
+\sig{0x40} & \sig{DESC_PTR} & RW & Địa chỉ descriptor đầu tiên. Cho phép ghi từng byte khi bận và giữ giá trị qua soft reset. \\
+\sig{0x44} & \sig{ERR_DESC_ADDR} & RO & Địa chỉ descriptor gặp lỗi do Main FSM cung cấp. \\
+\sig{0x48} & \sig{DESC_DONE_CNT} & RO & Số descriptor đã hoàn tất do Main FSM cung cấp. \\
+Khác & Dự trữ & -- & Bỏ qua lệnh ghi, đọc trả về 0. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Trong Bảng~\ref{tab:rf_map}, W là chỉ ghi, RO là chỉ đọc và RW cho phép cả đọc lẫn ghi. Bảng~\ref{tab:rf_ports} liệt kê các cổng RTL của Register File. Theo đặc tả tích hợp, lớp bao \sig{GemmWrapper.scala} xử lý các tín hiệu phụ của AXI. Hai tín hiệu bảo vệ \sig{AWPROT} và \sig{ARPROT} không thuộc danh sách cổng của \sig{gemm_accel_top} hay \sig{gemm_register_file}.
+
+\begingroup\footnotesize
+\renewcommand{\arraystretch}{0.93}
+\begin{longtable}{@{}L{0.28} C{0.12} C{0.13} L{0.47}@{}}
+\caption{Danh sách cổng giao tiếp của \sig{gemm_register_file}}
+\label{tab:rf_ports} \\
+\toprule
+\textbf{Tên tín hiệu} & \textbf{Độ rộng} & \textbf{Hướng} & \textbf{Chức năng giao tiếp} \\
+\midrule
+\endfirsthead
+\caption[]{Danh sách cổng giao tiếp của \sig{gemm_register_file} (tiếp theo)} \\
+\toprule
+\textbf{Tên tín hiệu} & \textbf{Độ rộng} & \textbf{Hướng} & \textbf{Chức năng giao tiếp} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\multicolumn{4}{@{}l}{\textit{Nhóm 1. Clock và reset}} \\*
+\sig{clk}, \sig{rst_n} & 1, 1 & Vào & Clock hệ thống (mục tiêu 100~MHz) và reset bất đồng bộ mức thấp. \\
+\sig{i_soft_clr} & 1 & Vào & Xung một chu kỳ từ Main FSM, xóa đồng bộ BUSY, DONE, ERROR, \sig{ERR_CODE} và bốn bộ đếm PERF. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 2. Giao diện AXI4-Lite Slave 32 bit}} \\*
+Kênh \sig{AW} (\sig{s_axi_awaddr[31:0]}, \sig{s_axi_awvalid}, \sig{s_axi_awready}) & 34 bit & 2 Vào / 1 Ra & Địa chỉ ghi; chỉ bit \sig{[11:2]} được giải mã. \\
+Kênh \sig{W} (\sig{s_axi_wdata[31:0]}, \sig{s_axi_wstrb[3:0]}, \sig{s_axi_wvalid}, \sig{s_axi_wready}) & 38 bit & 3 Vào / 1 Ra & Dữ liệu ghi và bốn bit chọn byte (WSTRB). \\
+Kênh \sig{B} (\sig{s_axi_bresp[1:0]}, \sig{s_axi_bvalid}, \sig{s_axi_bready}) & 4 bit & 2 Ra / 1 Vào & Phản hồi ghi, luôn bằng \sig{OKAY}. \\
+Kênh \sig{AR} (\sig{s_axi_araddr[31:0]}, \sig{s_axi_arvalid}, \sig{s_axi_arready}) & 34 bit & 2 Vào / 1 Ra & Địa chỉ đọc. \\
+Kênh \sig{R} (\sig{s_axi_rdata[31:0]}, \sig{s_axi_rresp[1:0]}, \sig{s_axi_rvalid}, \sig{s_axi_rready}) & 36 bit & 3 Ra / 1 Vào & Dữ liệu đọc, chốt tại cạnh bắt tay AR; \sig{rresp} luôn bằng \sig{OKAY}. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 3. Lệnh gửi tới Main FSM}} \\*
+\sig{o_start_pulse} & 1 & Ra & Xung một chu kỳ khi lệnh \sig{START} được chấp nhận. \\
+\sig{o_soft_req} & 1 & Ra & Xung một chu kỳ khi CPU ghi \sig{SOFT_RESET}. \\
+\sig{o_cfg_desc_ptr} & 32 & Ra & Địa chỉ lấy từ \sig{DESC_PTR} khi chấp nhận \sig{START}, giữ nguyên suốt tác vụ. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 4. Trạng thái nhận từ Main FSM}} \\*
+\sig{i_done_pulse}, \sig{i_err_pulse} & 1, 1 & Vào & Xung báo tác vụ kết thúc thành công hoặc lỗi; chỉ hợp lệ khi khối đang bận. \\
+\sig{i_err_code} & 4 & Vào & Mã lỗi 1 tới 4, chốt vào \sig{STATUS[7:4]} cùng \sig{i_err_pulse}. \\
+\sig{i_soft_busy} & 1 & Vào & Bằng 1 khi Main FSM đang xử lý soft reset; lúc đó \sig{STATUS} đọc ra \sig{0x0000_0002}. \\
+\sig{i_perf_load}, \sig{i_perf_comp}, \sig{i_perf_store} & 1, 1, 1 & Vào & Báo pha nạp, tính và ghi đang chạy, điều khiển ba bộ đếm pha. \\
+\sig{i_err_desc_addr}, \sig{i_desc_done_cnt} & 32, 32 & Vào & Đưa thẳng ra hai thanh ghi \sig{ERR_DESC_ADDR} và \sig{DESC_DONE_CNT}. \\
+\end{longtable}
+\endgroup
+
+\subsection{Thiết kế và nguyên lý hoạt động của các module}
+\label{sec:rf_design}
+
+Thiết kế gồm bốn tệp SystemVerilog trong \path{src/rtl/register_file/}. Module đỉnh kết nối ba module con. \sig{gemm_axil_slave} ghép địa chỉ và dữ liệu ghi, \sig{gemm_rf_regs} xử lý lệnh và trạng thái, còn \sig{gemm_rf_perf} đếm chu kỳ hoạt động. Cách phân chia này cho phép logic thanh ghi xử lý mỗi lệnh ghi tại một cạnh clock, kể cả khi địa chỉ và dữ liệu đến ở hai chu kỳ khác nhau.
+
+\subsubsection{Module đỉnh \sig{gemm_register_file.sv}}
+
+Module đỉnh nối ba module con qua hai nhóm tín hiệu. Nhóm thứ nhất nối \sig{u_axil} với \sig{u_regs}, gồm \sig{wr_fire}, \sig{wr_addr}, \sig{wr_data}, \sig{wr_strb}, \sig{rd_addr} và \sig{rd_data}. Nhóm thứ hai nối \sig{u_regs} với \sig{u_perf}, gồm \sig{busy_flag}, \sig{perf_clr} và bốn giá trị bộ đếm. Tham số \sig{P} (mặc định bằng 8) chỉ xuất hiện trong byte thấp của hằng \sig{HW_CONFIG}. Assertion AS-10 được đặt ở module này vì nó cần cả địa chỉ đọc lẫn dữ liệu trả về trên cổng AXI.
+
+\subsubsection{Xử lý giao dịch AXI4-Lite trong \sig{gemm_axil_slave.sv}}
+
+Một kênh hoàn tất bắt tay tại cạnh lên của clock khi cả VALID và READY cùng bằng 1. Hai kênh địa chỉ ghi (AW) và dữ liệu ghi (W) hoạt động độc lập. Khối lưu từng phần khi bắt tay và đặt cờ \sig{aw_v} hoặc \sig{w_v} tương ứng. Khi đã nhận đủ hai phần và không còn phản hồi ghi đang chờ, \sig{wr_fire} lên 1. Tại cạnh lên tiếp theo, \sig{u_regs} xử lý lệnh ghi, hai cờ về 0 và \sig{s_axi_bvalid} lên 1 (Đoạn mã~\ref{lst:rf_axil}).
+
+\begin{lstlisting}[float=htbp,caption={Bắt tay AW/W và xung \sig{wr_fire} trong \sig{gemm_axil_slave.sv} (trích lược)},label={lst:rf_axil}]
+assign s_axi_awready = ~aw_v & ~s_axi_bvalid;
+assign s_axi_wready  = ~w_v  & ~s_axi_bvalid;
+assign wr_fire       = aw_v & w_v & ~s_axi_bvalid;
+
+always_ff @(posedge clk or negedge rst_n) begin
+  if (!rst_n) begin
+    aw_v <= 1'b0;  w_v <= 1'b0;  s_axi_bvalid <= 1'b0;
+  end else if (wr_fire) begin
+    aw_v <= 1'b0;  w_v <= 1'b0;  s_axi_bvalid <= 1'b1;
+  end else begin
+    if (s_axi_awvalid && s_axi_awready) aw_v <= 1'b1;
+    if (s_axi_wvalid  && s_axi_wready)  w_v  <= 1'b1;
+    if (s_axi_bvalid  && s_axi_bready)  s_axi_bvalid <= 1'b0;
+  end
+end
+
+assign s_axi_arready = ~s_axi_rvalid;
+assign rd_addr       = s_axi_araddr[11:2];   // to the read mux, rdata latched at AR handshake
+\end{lstlisting}
+
+Sau khi nhận AW, khối ngừng nhận địa chỉ ghi mới cho tới khi xử lý xong giao dịch hiện tại. Kênh W hoạt động tương tự. Nếu CPU trì hoãn nhận phản hồi B (\textit{backpressure}), cả AWREADY và WREADY đều ở mức 0. Do đó khối chỉ giữ một giao dịch ghi chưa hoàn tất.
+
+Trên đường đọc, khối chốt dữ liệu vào \sig{s_axi_rdata} tại cạnh bắt tay AR và giữ nguyên đến khi CPU nhận R. Trong thời gian này, ARREADY bằng 0. Nếu AR trùng cạnh xử lý một lệnh ghi vào cùng thanh ghi, dữ liệu đọc là giá trị trước khi ghi. Trong \sig{TC_RF_012}, tại cạnh 85~ns, \sig{DESC_PTR} nhận \sig{0x2222_2222} còn dữ liệu đọc vẫn là \sig{0x1111_1111}.
+
+Khi CPU gửi các yêu cầu liên tiếp, AW và W đến cùng lúc và CPU luôn sẵn sàng nhận phản hồi, hai lần bắt tay AW liên tiếp cách nhau ba chu kỳ. Hai lần bắt tay AR liên tiếp cách nhau hai chu kỳ. Khoảng cách này mô tả thông lượng trong điều kiện trên. Độ trễ từng giao dịch còn phụ thuộc vào độ lệch AW/W và thời gian chờ CPU nhận phản hồi.
+
+\subsubsection{Khối giải mã và trạng thái \sig{gemm_rf_regs.sv}}
+
+Mỗi bit \sig{WSTRB} cho phép ghi một byte tương ứng của \sig{WDATA}. Khi ghi \sig{DESC_PTR}, những byte không được chọn giữ nguyên giá trị. Hai bit lệnh của \sig{CTRL} nằm trong byte thấp nên chỉ có hiệu lực khi \sig{wr_strb[0] = 1}. Nếu CPU đặt cả hai bit, khối ưu tiên \sig{SOFT_RESET}. Đoạn mã~\ref{lst:rf_regs} trình bày điều kiện chấp nhận \sig{START} và thứ tự cập nhật trạng thái.
+
+\begin{lstlisting}[float=htbp,caption={Giải mã \sig{CTRL}, chấp nhận \sig{START} và thứ tự ưu tiên trong \sig{gemm_rf_regs.sv} (trích lược)},label={lst:rf_regs}]
+assign ctrl_wr   = wr_fire && (wr_addr == W_CTRL) && wr_strb[0];
+assign soft_cmd  = ctrl_wr && wr_data[1];
+assign start_cmd = ctrl_wr && wr_data[2] && !wr_data[1];   // SOFT_RESET wins
+assign idle      = !busy_flag && !i_soft_busy && !o_soft_req;
+assign accept    = start_cmd && idle && !i_soft_clr;          // soft_clr wins
+assign o_perf_clr = accept || i_soft_clr;
+// ... updates in the sequential block, outside hardware reset ...
+o_start_pulse <= accept;
+o_soft_req    <= soft_cmd;
+if (i_soft_clr) begin
+  busy_flag <= 1'b0;  done_flag <= 1'b0;  err_flag <= 1'b0;  err_code <= 4'd0;
+end else if (accept) begin
+  o_cfg_desc_ptr <= desc_ptr;                                  // snapshot for Main FSM
+  busy_flag <= 1'b1;  done_flag <= 1'b0;  err_flag <= 1'b0;  err_code <= 4'd0;
+end else begin
+  if (i_done_pulse) begin done_flag <= 1'b1;  busy_flag <= 1'b0; end
+  if (i_err_pulse)  begin err_flag  <= 1'b1;  err_code  <= i_err_code;  busy_flag <= 1'b0; end
+end
+\end{lstlisting}
+
+\paragraph{Thời điểm chấp nhận START.}
+Khối chỉ nhận \sig{START} khi đang rảnh, không phát \sig{o_soft_req} và cả \sig{i_soft_busy} lẫn \sig{i_soft_clr} đều bằng 0. Tại cùng cạnh clock, khối lưu \sig{DESC_PTR} vào \sig{o_cfg_desc_ptr}, đặt BUSY, xóa DONE, ERROR và mã lỗi cũ, xóa bốn bộ đếm PERF và phát \sig{o_start_pulse}. Các cập nhật này xuất hiện cùng chu kỳ với BVALID. Nếu CPU trì hoãn nhận B, tác vụ có thể đã kết thúc trước lần đọc \sig{STATUS} tiếp theo.
+
+\paragraph{Giữ địa chỉ của tác vụ đang chạy.}
+CPU có thể ghi địa chỉ kế tiếp vào \sig{desc_ptr} trong khi Main FSM tiếp tục dùng \sig{o_cfg_desc_ptr}. Ngoài reset phần cứng, chỉ một lệnh \sig{START} được chấp nhận mới cập nhật địa chỉ đang dùng. Điều kiện AS-05 kiểm tra độ ổn định của địa chỉ qua hai chu kỳ bận liên tiếp, loại trừ chu kỳ đầu tiên khi địa chỉ mới vừa được lưu.
+
+\paragraph{Kết thúc tác vụ và reset mềm.}
+Xung \sig{i_done_pulse} xóa BUSY và đặt DONE. Xung \sig{i_err_pulse} xóa BUSY, đặt ERROR và lưu mã lỗi. RTL dùng hai nhánh \sig{if} độc lập. Main FSM phải chỉ phát các xung này khi tác vụ đang chạy và không phát đồng thời (AS-06, D-23). Với các giả thiết đó, tối đa một trong ba cờ BUSY, DONE và ERROR bằng 1 (AS-04).
+
+Khi CPU yêu cầu reset mềm, Register File phát \sig{o_soft_req}. Trong lúc \sig{i_soft_busy = 1}, CPU đọc \sig{STATUS} được \sig{0x0000_0002} dù các cờ bên trong có thể vẫn giữ trạng thái cũ. Tại cạnh có \sig{i_soft_clr}, khối xóa đồng bộ các cờ, mã lỗi và PERF. Thao tác xóa được ưu tiên hơn \sig{START} và các xung kết thúc tác vụ. Reset mềm giữ nguyên hai thanh ghi địa chỉ descriptor.
+
+\paragraph{Giải mã địa chỉ đọc.}
+Module lấy các bit \sig{[11:2]} của offset byte trong \sig{gemm_pkg} để tạo chỉ số từ. Nhánh mặc định của mạch chọn dữ liệu trả về 0 khi đọc \sig{CTRL} hoặc offset dự trữ. AS-10 và \sig{TC_RF_003} kiểm tra hành vi này. Testbench dùng các offset ghi trực tiếp theo đặc tả để có thể phát hiện sai lệch trong bảng hằng của RTL.
+
+\subsubsection{Bộ đếm hiệu năng \sig{gemm_rf_perf.sv}}
+
+Bốn bộ đếm 32 bit được xóa khi reset hệ thống, khi chấp nhận \sig{START} hoặc khi nhận \sig{i_soft_clr}. Vì thao tác xóa được ưu tiên, cạnh chấp nhận \sig{START} chưa được tính vào thời gian thực thi.
+
+\sig{PERF_TOTAL} đếm các chu kỳ có \sig{busy_flag = 1}. Trong những chu kỳ đó, \sig{PERF_LOAD}, \sig{PERF_COMPUTE} và \sig{PERF_STORE} chỉ tăng khi pha tương ứng hoạt động. Một chu kỳ có thể đóng góp cho nhiều pha, nên tổng ba bộ đếm pha có thể lớn hơn \sig{PERF_TOTAL}.
+
+Khi đạt \sig{0xFFFF_FFFF}, từng bộ đếm dừng tại giá trị cực đại. Với clock 100~MHz, $2^{32}-1$ chu kỳ tương ứng khoảng 42,95~giây. Khi đọc thấy giá trị bão hòa, CPU chỉ xác định được giới hạn dưới của số chu kỳ hoạt động.
+
+\subsubsection{Tổ chức reset và đường tín hiệu giao tiếp}
+
+Reset bất đồng bộ tác động lên 237 trong số 283 bit lưu trữ của khối, gồm các cờ giao thức, dữ liệu đọc, hai thanh ghi địa chỉ descriptor, trạng thái và các bộ đếm. Nhóm 46 bit còn lại lưu chỉ số từ 32 bit trong \sig{aw_addr} (10 bit), dữ liệu \sig{w_data} (32 bit) và mặt nạ byte \sig{w_strb} (4 bit). Reset xóa hai cờ \sig{aw_v} và \sig{w_v}. Vì vậy, cả AW và W phải nhận dữ liệu mới trước khi \sig{wr_fire} có thể lên 1. Các giá trị cũ trong nhóm 46 bit không thể tạo ra một lệnh ghi sau reset.
+
+Hai cổng \sig{s_axi_bresp} và \sig{s_axi_rresp} luôn trả mã \sig{OKAY}. Ba tín hiệu \sig{s_axi_awready}, \sig{s_axi_wready} và \sig{s_axi_arready} chỉ phụ thuộc vào các cờ nội bộ. Các đầu ra còn lại lấy giá trị từ flip-flop. Chẳng hạn, đường từ \sig{s_axi_araddr} qua mux đọc kết thúc tại flip-flop \sig{s_axi_rdata}. Vì vậy, khối không có đường tổ hợp trực tiếp từ đầu vào đến đầu ra.
+
+Các assertion được đặt tại module chứa tín hiệu mà chúng kiểm tra, gồm AS-01, AS-02 và AS-07 trong \sig{gemm_axil_slave}, AS-03 tới AS-06, AS-08 và AS-09 trong \sig{gemm_rf_regs}, AS-10 trong \sig{gemm_register_file}. Tất cả nằm trong khối \sig{`ifdef SIM} nên không sinh phần cứng khi tổng hợp.
+
+\subsubsection{Tổng hợp riêng khối Register File}
+
+Với $P=8$, Yosys~0.33 ánh xạ riêng Register File sang họ Xilinx 7-series bằng \sig{synth_xilinx} trong \path{syn/yosys/register_file.ys}. Cấu hình này không chèn bộ đệm I/O và clock.
+
+Netlist có 237 phần tử \sig{FDCE} và 46 phần tử \sig{FDRE}. Kiểm tra kết nối trong netlist cho thấy chân reset đồng bộ \sig{R} của cả 46 phần tử \sig{FDRE} đều nối mức 0, phù hợp với cách lưu dữ liệu AW và W trong RTL. Khối sử dụng 35 phần tử \sig{CARRY4}, tổng cộng 326 phần tử \sig{LUT1} đến \sig{LUT6} và không sử dụng BRAM hay DSP.
+
+\subsection{Kiểm chứng chức năng và kết quả mô phỏng}
+\label{sec:rf_verif}
+
+\subsubsection{Môi trường kiểm chứng}
+
+Môi trường \sig{tb_gemm_register_file} kiểm tra cách khối tiếp nhận giao dịch, xử lý lệnh, giữ địa chỉ tác vụ và cập nhật trạng thái. Testbench mô phỏng các tín hiệu từ Main FSM, gồm xung kết thúc, mã lỗi, hoạt động của từng pha và các tín hiệu reset mềm.
+
+Mô hình tạo giao dịch (\textit{Bus Functional Model}, BFM) đóng vai trò AXI4-Lite Master. Mỗi kênh có một hàng đợi riêng, cho phép AW và W đến lệch nhau từ 0 đến 3 chu kỳ theo cả hai thứ tự. BFM còn thay đổi thời điểm CPU nhận B và R để kiểm tra khả năng giữ phản hồi. Cách tổ chức này tránh lỗi của Verilator~5.020 khi dùng \sig{fork...join} trong vòng lặp.
+
+Mô hình tính lại bốn bộ đếm PERF từ tín hiệu trên cổng ở mỗi chu kỳ. Tại cạnh bắt tay AR, mô hình lưu giá trị đầu chu kỳ trước khi tăng hoặc xóa đồng bộ. Bộ đối chiếu kết quả (scoreboard) so sánh giá trị này với \sig{s_axi_rdata} khi R bắt tay. Nếu CPU trì hoãn nhận phản hồi, các bộ đếm vẫn có thể tăng nhưng giá trị đã chụp phải giữ nguyên.
+
+Bảng~\ref{tab:rf_sva} tổng hợp các điều kiện kiểm tra bằng SystemVerilog Assertions (SVA) và scoreboard. Các assertion trong RTL quan sát tín hiệu nội bộ. Bộ kiểm tra \sig{rf_sva_checker} chỉ quan sát các cổng, kiểm tra lại AS-01 đến AS-10 và bổ sung BB-01 đến BB-06. Scoreboard kiểm tra thêm từng lệnh ghi qua \sig{wr_fire} và các giao dịch còn chờ khi kết thúc mô phỏng.
+
+\begin{table}[htbp]
+\centering
+\caption{Danh mục SVA, luật scoreboard và \sig{cover property} của Register File}
+\label{tab:rf_sva}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.21} L{0.17} L{0.62}@{}}
+\toprule
+\textbf{Nhóm kiểm tra} & \textbf{Mã} & \textbf{Nội dung bất biến và điều kiện giám sát} \\
+\midrule
+Giao thức AXI4-Lite & AS-01, AS-02, AS-07, BB-01, BB-02 & \sig{bvalid} giữ tới khi có \sig{bready}; \sig{rvalid} và \sig{rdata} giữ khi chưa có \sig{rready}; \sig{bresp = rresp = OKAY}; khi B chờ nhận thì \sig{awready = wready = 0}; khi R chờ nhận thì \sig{arready = 0}. \\
+Lệnh và trạng thái & AS-03, AS-04, AS-05, AS-08, AS-09, BB-04, BB-05, BB-06 & \sig{o_start_pulse} chỉ phát khi chu kỳ trước không bận và không có \sig{i_soft_busy}, \sig{i_soft_clr}, \sig{o_soft_req}; tối đa một cờ \sig{STATUS} bằng 1; địa chỉ tác vụ ổn định qua các chu kỳ bận liên tiếp; không đồng thời \sig{o_start_pulse} và \sig{o_soft_req}; \sig{ERR_CODE} $\le 4$ và khác 0 thì ERROR = 1; hai xung lệnh dài đúng một chu kỳ và cùng chu kỳ với \sig{bvalid}. \\
+Giả thiết về Main FSM & AS-06, D-23 & \sig{i_done_pulse} và \sig{i_err_pulse} chỉ xuất hiện khi đang bận và không trùng chu kỳ. \\
+Giải mã và reset & AS-10, BB-03 & Đọc \sig{CTRL} và các offset dự trữ trả về 0. BB-03 kiểm tra X/Z sau reset. Mô phỏng hai trạng thái trên Verilator chưa xác nhận được điều kiện X/Z. \\
+\midrule
+Scoreboard & WB-01, WB-02, FIN-01 & \sig{wr_fire} dài một chu kỳ và \sig{bvalid} lên ngay chu kỳ kế; mỗi \sig{wr_fire} mang đúng một lệnh ghi đã gửi theo thứ tự; cuối test không còn lệnh ghi chờ và số \sig{wr_fire} bằng số B nhận cộng số B bị reset xóa. \\
+\midrule
+\sig{cover property} & 8 điểm & B bị chặn, R bị chặn, AW trước W, W trước AW, \sig{START} được chấp nhận, \sig{SOFT_RESET} khi bận, \sig{i_soft_clr} khi bận, \sig{i_soft_clr} trùng chu kỳ \sig{i_done_pulse}. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\FloatBarrier
+\subsubsection{Kết quả kiểm thử và thống kê hành vi chức năng}
+
+Bảng~\ref{tab:rf_tc_summary} tổng hợp kết quả trên Verilator~5.020 (GCC~13.3, Ubuntu~24.04). Nhóm \sig{TC_RF_001} đến \sig{TC_RF_018} chạy với năm giá trị \sig{SEED} từ 1 đến 5. Trong nhóm này, \sig{TC_RF_018} thay đổi chuỗi lệnh theo \sig{SEED}.
+
+Với mỗi seed dữ liệu từ 101 đến 103, \path{model/gen/gen_register_file_tc.py} chọn 200 thao tác. Mỗi lần nạp trước bộ đếm bằng \sig{PERF_PRE}, chương trình bổ sung một lệnh điều khiển pha, một lệnh kết thúc tác vụ và bốn lần đọc PERF. Ba tệp lần lượt chứa 230, 236 và 218 lệnh.
+
+Mỗi tệp chạy với ba lịch giao tiếp. \sig{SEED = 1} giữ độ trễ trong tệp. \sig{SEED = 2} và \sig{SEED = 3} thay đổi độ trễ AW, W, AR và thời gian chờ nhận B, R, giữ nguyên dữ liệu và thứ tự lệnh. Cả $18\times5+3\times3=99$ lượt kiểm thử chức năng đều đạt. Phân tích tĩnh (lint) và kiểm thử bằng cách cài lỗi được thống kê riêng.
+
+\begingroup\footnotesize
+\begin{longtable}{@{}L{0.17} L{0.18} L{0.51} L{0.14}@{}}
+\caption{Tổng hợp kịch bản và kết quả kiểm thử \sig{gemm_register_file}}
+\label{tab:rf_tc_summary} \\
+\toprule
+\textbf{Kịch bản} & \textbf{Phân hệ kiểm tra} & \textbf{Nội dung và ý đồ kiểm thử chính} & \textbf{Kết quả} \\
+\midrule
+\endfirsthead
+\caption[]{Tổng hợp kịch bản và kết quả kiểm thử \sig{gemm_register_file} (tiếp theo)} \\
+\toprule
+\textbf{Kịch bản} & \textbf{Phân hệ kiểm tra} & \textbf{Nội dung và ý đồ kiểm thử chính} & \textbf{Kết quả} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\sig{TC_RF_001} & Reset & Giá trị reset của mọi thanh ghi; reset bất đồng bộ khi đang bận, khi B hoặc R đang chờ nhận, khi mới nhận AW hoặc W. & 5/5 PASS \\
+\sig{TC_RF_002} & \sig{DESC_PTR} & Ghi đọc 32 bit với 16 mẫu byte strobe; không phát xung, không đổi \sig{o_cfg_desc_ptr}. & 5/5 PASS \\
+\sig{TC_RF_003} & Thanh ghi chỉ đọc & Ghi vào thanh ghi RO, word dự trữ, offset ngoài bản đồ; phản hồi \sig{OKAY} và không đổi giá trị nào. & 5/5 PASS \\
+\sig{TC_RF_004} & \sig{START} & Chấp nhận khi rảnh, thời điểm xung, ghi \sig{DESC_PTR} khi bận, \sig{START} lần hai lấy địa chỉ mới. & 5/5 PASS \\
+\sig{TC_RF_005} & \sig{START} bị từ chối & \sig{START} khi bận và khi \sig{i_soft_busy = 1}; không xung, không đổi trạng thái. & 5/5 PASS \\
+\sig{TC_RF_006} & Giải mã \sig{CTRL} & \sig{SOFT_RESET}, cả hai bit, \sig{wstrb[0] = 0}, bit dự trữ, \sig{SOFT_RESET} khi bận; \sig{DESC_PTR} giữ qua soft reset. & 5/5 PASS \\
+\sig{TC_RF_007} & DONE & Cờ DONE giữ tới lệnh \sig{START} sau, \sig{DESC_DONE_CNT}, PERF không đếm khi rảnh. & 5/5 PASS \\
+\sig{TC_RF_008} & ERROR & \sig{ERR_CODE} 1 tới 4, \sig{ERR_DESC_ADDR}; \sig{START} mới đưa về BUSY với \sig{ERR_CODE = 0}. & 5/5 PASS \\
+\sig{TC_RF_009} & Soft reset & \sig{i_soft_busy} che \sig{STATUS}; \sig{i_soft_clr} xóa trạng thái và PERF; ưu tiên \sig{i_soft_clr} trên DONE và trên \sig{START}. & 5/5 PASS \\
+\sig{TC_RF_010} & PERF & Đếm theo lịch pha (14, 5, 6, 2). Đọc khi bận, chặn R và cho AR trùng \sig{i_soft_clr}. & 5/5 PASS \\
+\sig{TC_RF_011} & PERF bão hòa & Nạp gần đầy bằng \sig{force}; ba bộ đếm giữ \sig{0xFFFF_FFFF}, \sig{START} mới về 0. & 5/5 PASS \\
+\sig{TC_RF_012} & Đọc ghi cùng chu kỳ & AR trùng \sig{wr_fire} trả giá trị cũ. AR trùng \sig{o_start_pulse} trả \sig{PERF_TOTAL} bằng 0. & 5/5 PASS \\
+\sig{TC_RF_013} & Lệch AW/W & 16 cặp độ trễ từ 0 đến 3 chu kỳ. AW trước 6 lần, W trước 6 lần, cùng cạnh 4 lần. & 5/5 PASS \\
+\sig{TC_RF_014} & Chặn kênh B & \sig{bready = 0} trong 5 chu kỳ khi lệnh ghi thứ hai đã sẵn sàng; không mất lệnh. & 5/5 PASS \\
+\sig{TC_RF_015} & Chặn kênh R & \sig{rvalid}, \sig{rdata} giữ nguyên, \sig{arready = 0}; ghi đè thanh ghi đang chờ đọc. & 5/5 PASS \\
+\sig{TC_RF_016} & Thông lượng & \sig{bready = rready = 1}; ghi 3 chu kỳ mỗi lệnh, đọc 2 chu kỳ mỗi lệnh. & 5/5 PASS \\
+\sig{TC_RF_017} & Giải mã địa chỉ & Bit \sig{[31:12]} và \sig{[1:0]} bị bỏ qua cho \sig{CTRL}, \sig{STATUS}, \sig{HW_CONFIG}, \sig{DESC_PTR}. & 5/5 PASS \\
+\sig{TC_RF_018} & Ngẫu nhiên theo \sig{SEED} & 150 thao tác ghi, đọc và sự kiện FSM giả; mọi lần đọc khớp mô hình. & 5/5 PASS \\
+\sig{random_s101}--\newline\sig{random_s103} ($\times 3$) & Ngẫu nhiên có ràng buộc & 3 bộ dữ liệu $\times$ 3 \sig{SEED}; kiểm thêm số xung \sig{o_start_pulse}, \sig{o_soft_req} và giá trị \sig{o_cfg_desc_ptr} sau mỗi lệnh ghi. & 9/9 PASS \\
+Lint & Phân tích tĩnh & \texttt{verilator -{}-lint-only -Wall} trên toàn bộ RTL qua module top, 0 cảnh báo cho \sig{gemm_register_file}. & PASS \\
+Cài lỗi (TC hướng đích) & Khả năng phát hiện lỗi & 14 lỗi cài vào bản sao RTL, tắt SVA trong RTL. & 14/14 bị phát hiện \\
+Cài lỗi (TC ngẫu nhiên) & Khả năng phát hiện lỗi & 4 lỗi cài vào RTL, chạy 3 bộ dữ liệu Python. & 4/4 bị phát hiện \\
+Cài lỗi (PERF) & Đọc khi BUSY & Ép từng nhánh đọc PERF trả sai khi khối đang bận, chạy \sig{TC_RF_010}. & 4/4 bị phát hiện \\
+\end{longtable}
+\endgroup
+
+Mỗi lần thử cài một lỗi có chủ đích vào bản sao RTL (\textit{mutation testing}). Khi tắt SVA trong RTL, các ca hướng đích phát hiện 14/14 lỗi, riêng \sig{TC_RF_018} phát hiện 10/14 với \sig{SEED = 1}. Khi bật SVA, ba bộ dữ liệu Python phát hiện cả bốn lỗi của đợt thứ hai.
+
+\Needspace{8\baselineskip}
+Đợt thứ ba kiểm tra riêng đường đọc PERF khi BUSY. Trong mỗi bản sao, một nhánh đọc trả về \sig{0xDEAD_BEEF} khi \sig{busy_flag = 1}. Ca \sig{TC_RF_010} phát hiện cả bốn lỗi. Kết quả này chỉ đánh giá các biến thể đã thử.
+
+Trên RTL gốc, trước bốn lần đọc, các bộ đếm TOTAL, LOAD, COMPUTE và STORE lần lượt bằng 4, 3, 2 và 0. Trong khi ba pha cùng hoạt động, mỗi lần đọc kéo dài chín chu kỳ, gồm hai chu kỳ trễ AR, một chu kỳ bắt tay AR, năm chu kỳ chờ nhận R và một chu kỳ bắt tay R. Kết quả lần lượt là 6, 14, 22 và 29. Chẳng hạn, tại cạnh AR thứ hai, LOAD đã tăng từ 3 lên $3+9+2=14$. Khi cạnh AR tiếp theo trùng \sig{i_soft_clr}, TOTAL trả về giá trị trước khi xóa là $4+4\times9=40$. Lần đọc kế tiếp trả về 0.
+
+Bảng~\ref{tab:rf_cov_summary} chỉ tổng hợp 21 trong 99 lượt trên, gồm 18 kịch bản \sig{TC_RF} và ba bộ dữ liệu Python với \sig{SEED = 1}. Số lần ghi nhận từng hành vi cho biết tình huống nào đã xuất hiện trong mô phỏng. Từ các số đếm này chưa thể suy ra tỷ lệ bao phủ mã RTL hay toàn bộ không gian trạng thái.
+
+Khối đã nhận đủ $128+122+203=453$ cặp AW/W nhưng chỉ hoàn tất 452 phản hồi B. Trong \sig{TC_RF_001}, reset hủy một phản hồi B đang chờ sau khi khối đã nhận đủ địa chỉ và dữ liệu.
+
+\begin{table}[htbp]
+\centering
+\caption{Các hành vi chức năng được ghi nhận trong 21 lượt mô phỏng}
+\label{tab:rf_cov_summary}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.38} L{0.24} L{0.38}@{}}
+\toprule
+\textbf{Hành vi} & \textbf{Số lần ghi nhận} & \textbf{Ý nghĩa kiểm chứng} \\
+\midrule
+Lệnh ghi / đọc hoàn tất (bắt tay B / R) & 452 / 504 lần & Số giao dịch AXI4-Lite hoàn tất. \\
+AW trước / W trước / cùng cạnh & 128 / 122 / 203 lần & Mỗi lệnh được tính một lần khi cả AW và W đã bắt tay. \\
+Chu kỳ B / R bị chặn (\sig{valid = 1}, \sig{ready = 0}) & 369 / 314 chu kỳ & Backpressure trên cả hai kênh phản hồi. \\
+\sig{START} được chấp nhận / \sig{SOFT_RESET} & 110 / 39 lần & Hai loại lệnh gửi tới Main FSM. \\
+\sig{i_done_pulse} / \sig{i_err_pulse} & 66 / 21 lần & Hai cách kết thúc tác vụ. \\
+\sig{i_soft_clr} khi rảnh / khi bận & 22 / 20 lần & Soft clear ở cả hai trạng thái. \\
+Đọc \sig{STATUS} thấy BUSY / DONE / ERROR & 53 / 35 / 21 lần & Phần mềm quan sát được cả ba cờ. \\
+Đọc word trả 0 (\sig{CTRL}, dự trữ, ngoài bản đồ) & 96 lần & Nhánh \sig{default} của mux đọc (AS-10). \\
+Vi phạm SVA (\sig{sva_err}) & 0 & Bộ kiểm tra không ghi nhận vi phạm trong 21 lượt này. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\subsubsection{Phân tích dạng sóng mô phỏng}
+
+Sáu hình dưới đây được chụp từ GTKWave~3.3.116 với dữ liệu VCD của các lượt chạy \sig{SEED = 1}. Clock mô phỏng có chu kỳ 10~ns, với các cạnh lên tại 5, 15, 25~ns và các mốc tiếp theo. Tại mỗi cạnh lên, các kênh bắt tay theo giá trị VALID và READY ngay trước cạnh. Giá trị mới của thanh ghi xuất hiện ngay sau cạnh.
+
+\Needspace{12\baselineskip}
+\paragraph{1) Nhận START và giữ địa chỉ tác vụ (\sig{TC_RF_004}).}
+CPU cần chuẩn bị địa chỉ kế tiếp trong khi tác vụ hiện tại vẫn dùng địa chỉ cũ. Trong Hình~\ref{fig:rf_wave_start}, \sig{DESC_PTR} nhận \sig{0x0000_2000} sau cạnh 55~ns. Hai kênh AW và W của lệnh \sig{START} bắt tay tại 75~ns. Ngay sau cạnh 85~ns, BVALID, \sig{o_start_pulse} và \sig{busy_flag} cùng lên 1, đồng thời \sig{o_cfg_desc_ptr} nhận \sig{0x0000_2000}. Lần đọc \sig{STATUS} tại cạnh AR 105~ns trả về \sig{0x0000_0002}.
+
+Sau cạnh 155~ns, \sig{DESC_PTR} đổi thành \sig{0x0000_3000} nhưng \sig{o_cfg_desc_ptr} vẫn là \sig{0x0000_2000}. Tác vụ kết thúc ở cạnh 195~ns. Chỉ khi khối chấp nhận \sig{START} tiếp theo ở cạnh 235~ns, địa chỉ gửi đến Main FSM mới đổi thành \sig{0x0000_3000}.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/rf_tc004_start.png}
+\caption{Địa chỉ tác vụ chỉ cập nhật khi khối chấp nhận \sig{START} (\sig{TC_RF_004})}
+\label{fig:rf_wave_start}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{2) Ghép địa chỉ và dữ liệu ghi đến lệch nhau (\sig{TC_RF_013}).}
+Khối cần giữ phần đến trước cho tới khi nhận được phần còn lại. Hình~\ref{fig:rf_wave_awskew} cho thấy năm trong số 16 cặp độ trễ. AW và W cùng bắt tay tại 45~ns. Ở ba giao dịch kế tiếp, AW đến trước W lần lượt một, hai và ba chu kỳ. \sig{wr_fire} chỉ lên 1 sau khi nhận W ở các cạnh 105, 175 và 255~ns.
+
+Ở giao dịch thứ năm, W bắt tay tại 305~ns và AW tại 315~ns. Dù BFM đã đổi WDATA sang \sig{0xDEAD_BEEF} khi WVALID về 0, \sig{wr_data} vẫn giữ \sig{0x1000_0100} khi \sig{wr_fire} lên 1. Khối đã dùng đúng dữ liệu nhận tại cạnh bắt tay W.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/rf_tc013_awskew.png}
+\caption{Thời điểm phát \sig{wr_fire} khi AW và W đến lệch nhau (\sig{TC_RF_013})}
+\label{fig:rf_wave_awskew}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{3) CPU trì hoãn nhận phản hồi ghi (\sig{TC_RF_014}).}
+Khi CPU chưa nhận phản hồi của lệnh thứ nhất, khối phải giữ phản hồi và ngăn lệnh thứ hai ghi đè dữ liệu. Trong Hình~\ref{fig:rf_wave_bstall}, BVALID lên 1 sau cạnh 55~ns. BFM đưa AWVALID và WVALID của lệnh thứ hai lên 1 tại 60~ns. Trong năm cạnh từ 65 đến 105~ns, BVALID vẫn bằng 1, BREADY bằng 0 và cả AWREADY lẫn WREADY đều bằng 0.
+
+Phản hồi B đầu tiên hoàn tất tại 115~ns. AW và W của lệnh thứ hai bắt tay tại 125~ns. Lần đọc \sig{DESC_PTR} tại cạnh AR 155~ns trả đúng \sig{0xBBBB_0002}, xác nhận khối đã nhận lệnh thứ hai sau thời gian chờ.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/rf_tc014_bstall.png}
+\caption{Giao dịch ghi thứ hai chờ CPU nhận phản hồi B đầu tiên (\sig{TC_RF_014})}
+\label{fig:rf_wave_bstall}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{4) Thông lượng đọc và ghi liên tiếp (\sig{TC_RF_016}).}
+BFM gửi tám lệnh ghi rồi tám lệnh đọc và nhận ngay từng phản hồi. Trong Hình~\ref{fig:rf_wave_tput}, tám xung \sig{wr_fire} bắt đầu tại 45, 75, 105~ns và tiếp tục cách nhau 30~ns đến 255~ns. Dữ liệu ghi tăng từ \sig{0xD000_0000} đến \sig{0xD000_0007}. Ba xung RVALID đầu tiên xuất hiện tại 285, 305 và 325~ns. Khi không có thời gian chờ nhận phản hồi, giao diện thanh ghi đạt một lần ghi mỗi ba chu kỳ và một lần đọc mỗi hai chu kỳ.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/rf_tc016_throughput.png}
+\caption{Khoảng cách giữa các giao dịch liên tiếp khi CPU sẵn sàng nhận phản hồi (\sig{TC_RF_016})}
+\label{fig:rf_wave_tput}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{5) Trạng thái trong quá trình reset mềm (\sig{TC_RF_009}).}
+Reset mềm tác động đến giá trị đọc và cờ nội bộ ở hai thời điểm khác nhau. Trong Hình~\ref{fig:rf_wave_soft}, tác vụ đầu kết thúc tại 105~ns với \sig{PERF_TOTAL = 2}. Testbench đặt \sig{i_soft_busy} từ 126 đến 146~ns. Tại cạnh AR 135~ns, \sig{STATUS} trả về \sig{0x0000_0002} dù \sig{done_flag} vẫn bằng 1. Tại 155~ns, CPU lại đọc được \sig{0x0000_0001}.
+
+Tại cạnh 175~ns, \sig{i_soft_clr} xóa DONE và PERF, còn hai thanh ghi địa chỉ vẫn giữ \sig{0x0000_9000}. Từ 216~ns, \sig{i_perf_load} lên 1 nhưng LOAD vẫn bằng 0 khi khối rảnh. Sau khi nhận \sig{START} tại 265~ns với địa chỉ \sig{0x0000_9100}, TOTAL và LOAD tăng đến 5. Tại 325~ns, \sig{i_soft_clr} xóa cả BUSY lẫn các bộ đếm. Như vậy, \sig{i_soft_busy} chỉ thay đổi giá trị đọc của STATUS, còn \sig{i_soft_clr} thực hiện xóa đồng bộ.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/rf_tc009_softreset.png}
+\caption{Ảnh hưởng của \sig{i_soft_busy} và \sig{i_soft_clr} lên STATUS và PERF (\sig{TC_RF_009})}
+\label{fig:rf_wave_soft}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{6) Bão hòa và xóa bộ đếm PERF (\sig{TC_RF_011}).}
+Để kiểm tra bão hòa, tại 96~ns testbench dùng \sig{force} nạp TOTAL, LOAD, COMPUTE và STORE lần lượt bằng \sig{0xFFFF_FFFD}, \sig{0xFFFF_FFFF}, \sig{0xFFFF_FFFE} và 0. Cả ba pha hoạt động trong năm chu kỳ (Hình~\ref{fig:rf_wave_sat}). COMPUTE đạt cực đại tại 115~ns, TOTAL tại 125~ns. LOAD giữ nguyên mức cực đại trong khi STORE tăng đến 5.
+
+Sau DONE tại 165~ns, CPU đọc được \sig{0xFFFF_FFFF} ở ba bộ đếm đầu và 5 ở STORE. \sig{START} tại 355~ns xóa cả bốn bộ đếm. TOTAL tăng lên 1 tại 365~ns.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/rf_tc011_perfsat.png}
+\caption{Ba bộ đếm giữ mức bão hòa trong khi STORE tiếp tục tăng (\sig{TC_RF_011})}
+\label{fig:rf_wave_sat}
+\end{figure}
+
+\FloatBarrier
+\subsection{Nhận xét kết quả}
+\label{sec:rf_results}
+
+Cả 99 lượt kiểm thử chức năng đều đạt, kể cả khi CPU thay đổi địa chỉ lúc bận hoặc trì hoãn nhận phản hồi. Khối dùng 283 flip-flop và 326 LUT sau ánh xạ. Hai bước còn lại là kiểm chứng tích hợp với Main FSM thực và phân tích định thời sau đặt và định tuyến để xác nhận mục tiêu 100~MHz trên FPGA đích.

@@ -1,0 +1,85 @@
+[*]
+[*] GTKWave preset for gemm_register_file unit testbench (spec Timing: write 3 cycles, read 2 cycles)
+[*] Usage: gtkwave <path/to/waves.fst> src/tb/unit/register_file/rf.gtkw
+[*]
+[timestart] 0
+[size] 1600 900
+[pos] -1 -1
+*-15.000000 0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[treeopen] TOP.
+[treeopen] TOP.tb_gemm_register_file.
+[treeopen] TOP.tb_gemm_register_file.dut.
+[sst_width] 260
+[signals_width] 280
+[sst_expanded] 1
+@200
+-Clock & Reset
+@28
+TOP.tb_gemm_register_file.dut.clk
+TOP.tb_gemm_register_file.dut.rst_n
+TOP.tb_gemm_register_file.dut.i_soft_clr
+@200
+-AXI4-Lite Write (AW / W / B)
+@22
+TOP.tb_gemm_register_file.dut.s_axi_awaddr[31:0]
+@28
+TOP.tb_gemm_register_file.dut.s_axi_awvalid
+TOP.tb_gemm_register_file.dut.s_axi_awready
+@22
+TOP.tb_gemm_register_file.dut.s_axi_wdata[31:0]
+TOP.tb_gemm_register_file.dut.s_axi_wstrb[3:0]
+@28
+TOP.tb_gemm_register_file.dut.s_axi_wvalid
+TOP.tb_gemm_register_file.dut.s_axi_wready
+TOP.tb_gemm_register_file.dut.s_axi_bvalid
+TOP.tb_gemm_register_file.dut.s_axi_bready
+TOP.tb_gemm_register_file.dut.s_axi_bresp[1:0]
+@200
+-AXI4-Lite Read (AR / R)
+@22
+TOP.tb_gemm_register_file.dut.s_axi_araddr[31:0]
+@28
+TOP.tb_gemm_register_file.dut.s_axi_arvalid
+TOP.tb_gemm_register_file.dut.s_axi_arready
+@22
+TOP.tb_gemm_register_file.dut.s_axi_rdata[31:0]
+@28
+TOP.tb_gemm_register_file.dut.s_axi_rvalid
+TOP.tb_gemm_register_file.dut.s_axi_rready
+TOP.tb_gemm_register_file.dut.s_axi_rresp[1:0]
+@200
+-Slave -> Regs (internal)
+@28
+TOP.tb_gemm_register_file.dut.wr_fire
+@22
+TOP.tb_gemm_register_file.dut.wr_addr[9:0]
+TOP.tb_gemm_register_file.dut.wr_data[31:0]
+TOP.tb_gemm_register_file.dut.wr_strb[3:0]
+TOP.tb_gemm_register_file.dut.rd_addr[9:0]
+@200
+-Control & Status (to/from Main FSM)
+@28
+TOP.tb_gemm_register_file.dut.o_start_pulse
+TOP.tb_gemm_register_file.dut.o_soft_req
+@22
+TOP.tb_gemm_register_file.dut.o_cfg_desc_ptr[31:0]
+@28
+TOP.tb_gemm_register_file.dut.busy_flag
+TOP.tb_gemm_register_file.dut.i_soft_busy
+TOP.tb_gemm_register_file.dut.i_done_pulse
+TOP.tb_gemm_register_file.dut.i_err_pulse
+@22
+TOP.tb_gemm_register_file.dut.i_err_code[3:0]
+TOP.tb_gemm_register_file.dut.u_regs.status[31:0]
+TOP.tb_gemm_register_file.dut.u_regs.desc_ptr[31:0]
+@200
+-PERF counters
+@28
+TOP.tb_gemm_register_file.dut.i_perf_load
+TOP.tb_gemm_register_file.dut.i_perf_comp
+TOP.tb_gemm_register_file.dut.i_perf_store
+@24
+TOP.tb_gemm_register_file.dut.perf_total[31:0]
+TOP.tb_gemm_register_file.dut.perf_load[31:0]
+TOP.tb_gemm_register_file.dut.perf_comp[31:0]
+TOP.tb_gemm_register_file.dut.perf_store[31:0]

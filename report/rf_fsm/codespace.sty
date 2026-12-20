@@ -1,0 +1,64 @@
+\ProvidesPackage{codespace}
+
+\RequirePackage{xcolor}
+\RequirePackage{tikz}
+\RequirePackage{tcolorbox}
+\RequirePackage{listings}
+\RequirePackage{verbatim}
+
+% Print-friendly SystemVerilog listing style (pdflatex-safe, pure listings)
+\colorlet{codebackground}{gray!6}
+\definecolor{codebasic}{RGB}{35,35,35}
+\definecolor{codeidentifier}{RGB}{0,0,0}
+\definecolor{codecomment}{RGB}{0,115,0}
+\definecolor{codestring}{RGB}{165,42,42}
+\definecolor{codekeyword}{RGB}{0,51,153}
+
+\lstdefinelanguage{SystemVerilog}{
+  morekeywords={
+    module,endmodule,package,endpackage,import,export,
+    parameter,localparam,input,output,inout,
+    logic,bit,int,integer,signed,unsigned,typedef,enum,struct,packed,
+    always_ff,always_comb,always,assign,if,else,unique,case,default,endcase,
+    begin,end,for,generate,endgenerate,genvar,function,automatic,return,endfunction,
+    posedge,negedge,property,assert,cover,disable,iff,or,and,not
+  },
+  sensitive=true,
+  morecomment=[l]{//},
+  morecomment=[s]{/*}{*/},
+  morestring=[b]"
+}
+
+\lstdefinestyle{codeframe}{
+  float=htbp,
+  frame=lines,
+  rulecolor=\color{gray!55},
+  backgroundcolor=\color{codebackground},
+  xleftmargin=12pt,
+  xrightmargin=4pt,
+  aboveskip=8pt,
+  belowskip=8pt,
+  captionpos=b
+}
+
+\lstdefinestyle{codestyle}{
+  language=SystemVerilog,
+  basicstyle=\color{codebasic}\ttfamily\scriptsize,
+  identifierstyle=\color{codeidentifier},
+  commentstyle=\color{codecomment}\itshape,
+  stringstyle=\color{codestring},
+  keywordstyle=\color{codekeyword}\bfseries,
+  numbers=left,
+  numbersep=7pt,
+  numberstyle=\tiny\color{gray},
+  breaklines=true,
+  columns=fullflexible,
+  keepspaces=true,
+  showstringspaces=false,
+  tabsize=2
+}
+
+\lstset{
+  style=codeframe,
+  style=codestyle
+}
