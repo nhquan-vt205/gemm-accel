@@ -1,0 +1,27 @@
+[*]
+[*] GTKWave preset for Figure 2.3 of report/rf_fsm (TC_FSM_011, simultaneous FETCH and STORE errors)
+[*] Usage: gtkwave <path/to/waves.fst> src/tb/unit/main_fsm/TC_FSM_011.gtkw
+[*]
+[timestart] 2230000
+[size] 1320 580
+*-14.186077 -1 2255000 2275000 2295000 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[markername] ARD+WR
+[markername] BPE_done
+[markername] CERROR
+[signals_width] 220
+@28
+TOP.tb_gemm_main_fsm.clk
+@22
+TOP.tb_gemm_main_fsm.rd_base[31:0]
+TOP.tb_gemm_main_fsm.wr_base[31:0]
+@28
+TOP.tb_gemm_main_fsm.rd_error
+TOP.tb_gemm_main_fsm.wr_error
+TOP.tb_gemm_main_fsm.pe_busy
+TOP.tb_gemm_main_fsm.pe_done
+TOP.tb_gemm_main_fsm.wr_start
+TOP.tb_gemm_main_fsm.err_pulse
+@22
+TOP.tb_gemm_main_fsm.err_code[3:0]
+TOP.tb_gemm_main_fsm.err_desc_addr[31:0]
+TOP.tb_gemm_main_fsm.desc_done_cnt[31:0]

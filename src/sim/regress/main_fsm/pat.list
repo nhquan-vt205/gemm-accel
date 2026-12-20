@@ -1,1 +1,16 @@
-# <TB> <TC relative to src/tc> [NAME=value ...]
+# Directed Main FSM tests with the DMA model, matched to docs/verification/main_fsm_vplan.md
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_001
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_002
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_003
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_004
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_005
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_006
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_007
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_008
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_009
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_010 PLUSARGS=+REQUIRE_OVERLAP
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_011
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_012
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_013
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_014
+tb_gemm_main_fsm unit/main_fsm/TC_FSM_015

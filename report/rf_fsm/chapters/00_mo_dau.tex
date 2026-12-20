@@ -1,18 +1,18 @@
 \section*{Lời mở đầu}
 \addcontentsline{toc}{section}{Lời mở đầu}
 
-CPU khởi động một tác vụ trên bộ tăng tốc \texttt{gemm\_accel} bằng cách ghi địa chỉ đầu chuỗi bảng mô tả tác vụ (\textit{Job Descriptor}) rồi phát lệnh \texttt{START}. Trong khi bộ tăng tốc thực hiện phép nhân ma trận tổng quát (\textit{General Matrix Multiplication}, GEMM), CPU cần theo dõi tiến độ và có thể chuẩn bị địa chỉ cho tác vụ kế tiếp. Khối thanh ghi điều khiển và trạng thái (\textit{Register File}) phải bảo đảm việc ghi địa chỉ mới không làm thay đổi địa chỉ mà tác vụ hiện tại đang sử dụng.
+Để khởi động bộ tăng tốc \texttt{gemm\_accel}, CPU ghi địa chỉ của descriptor đầu tiên trong chuỗi tác vụ, sau đó gửi lệnh \texttt{START}. Mỗi descriptor (\textit{Job Descriptor}) là một cấu trúc trong bộ nhớ mô tả một phép nhân ma trận cần thực hiện. Trong quá trình bộ tăng tốc thực hiện phép nhân ma trận tổng quát (\textit{General Matrix Multiplication}, GEMM), CPU đọc các thanh ghi trạng thái để theo dõi tác vụ và có thể ghi trước địa chỉ cho tác vụ tiếp theo. Vì vậy, khối thanh ghi điều khiển và trạng thái (\textit{Register File}) phải lưu riêng địa chỉ mà Main FSM đang dùng, để việc CPU ghi địa chỉ mới không ảnh hưởng đến tác vụ hiện tại.
 
 Hệ thống gồm sáu khối chức năng sau.
 \begin{itemize}
   \item \textbf{Khối thanh ghi} nhận cấu hình từ CPU và báo trạng thái vận hành qua giao diện \textit{AXI4-Lite Slave} ánh xạ tại địa chỉ \texttt{0x6000\_0000}.
   \item \textbf{Main FSM} điều phối việc đọc và giải mã từng descriptor, nạp dữ liệu, tính toán và ghi kết quả. Mỗi descriptor có $M,N,K\leq 32$. Với ma trận lớn hơn, phần mềm chia bài toán thành nhiều descriptor.
   \item \textbf{Khối DMA} truyền dữ liệu giữa bộ nhớ hệ thống (\texttt{0x8000\_0000}) và bộ nhớ đệm cục bộ qua giao diện \textit{AXI4-Full Master}. Chiều đọc (\textit{Read}) nạp dữ liệu vào bộ nhớ đệm, chiều ghi (\textit{Write}) trả kết quả ra DRAM.
-  \item \textbf{Bộ nhớ đệm cục bộ} (\textit{Scratchpad Memory}, SPM) sử dụng hai bank theo cơ chế ping-pong cho các ma trận $A$, $B$, $C$ và có vùng lưu hệ số bias.
-  \item \textbf{Systolic Array} tính $C=A\times B$ trên các toán hạng số nguyên có dấu 8 bit (\texttt{INT8}) và tích lũy kết quả ở độ rộng 32 bit (\texttt{INT32}).
-  \item \textbf{Khối hậu xử lý VPU} chuyển tiếp kết quả \texttt{INT32} khi tắt hậu xử lý. Khi bật hậu xử lý, VPU cộng bias theo cột, lượng tử hóa lại, áp dụng ReLU nếu được chọn rồi giới hạn kết quả trong miền \texttt{INT8}.
+  \item \textbf{Bộ nhớ đệm cục bộ} (\textit{Scratchpad Memory}, SPM) sử dụng hai bank theo cơ chế ping-pong cho các ma trận $A$, $B$, $C$ và có vùng lưu các giá trị bias.
+  \item \textbf{Mảng tính toán} (\textit{Systolic Array}) thực hiện phép nhân $C=A\times B$ với các phần tử là số nguyên có dấu 8 bit (\texttt{INT8}). Kết quả được tích lũy ở độ rộng 32 bit (\texttt{INT32}).
+  \item \textbf{Khối hậu xử lý VPU} chuyển tiếp nguyên kết quả \texttt{INT32} nếu descriptor không dùng hậu xử lý. Nếu có, VPU cộng bias theo cột, lượng tử hóa lại, áp dụng ReLU khi được yêu cầu và giới hạn kết quả trong miền \texttt{INT8}.
 \end{itemize}
 
-Thiết kế đặt mục tiêu tần số hoạt động 100~MHz. Bộ đệm đôi cho phép các pha nạp, tính và ghi của các descriptor liên tiếp chồng lấp. Trong khi mảng tính toán xử lý dữ liệu ở một bank, DMA có thể truy cập bank còn lại.
+Thiết kế đặt mục tiêu tần số hoạt động 100~MHz. Nhờ bộ đệm hai bank, quá trình nạp dữ liệu, tính toán và ghi kết quả của các job liên tiếp có thể diễn ra đồng thời. Trong khi mảng tính toán xử lý dữ liệu ở một bank, DMA có thể truy cập bank còn lại.
 
-Chương~\ref{chap:rf} trình bày thiết kế RTL bằng SystemVerilog và kết quả kiểm chứng riêng khối \texttt{gemm\_register\_file}. Môi trường kiểm thử mô phỏng các tín hiệu từ Main FSM. Các thử nghiệm sử dụng Verilator~5.020 (GCC~13.3, Ubuntu~24.04) và GTKWave~3.3.116 để phân tích dạng sóng.
+Chương~\ref{chap:rf} trình bày thiết kế RTL bằng SystemVerilog của khối \texttt{gemm\_register\_file} và kết quả kiểm chứng khối này với testbench tạo các tín hiệu vào thay cho Main FSM. Chương~\ref{chap:fsm} trình bày cách Main FSM điều phối các descriptor và kết quả kiểm thử khi nối với Register File và DMA. Các thử nghiệm sử dụng Verilator~5.020 (GCC~13.3, Ubuntu~24.04) và GTKWave~3.3.116 để phân tích dạng sóng.

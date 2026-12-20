@@ -1,0 +1,111 @@
+% Biên dịch bằng latexmk -xelatex guide.tex
+\documentclass[10pt,a4paper]{article}
+\newcommand{\DocHeader}{Main FSM · Đọc mã RTL}
+\newcommand{\DocVersion}{GEMM INT8 · P = 8}
+\newcommand{\DocFooter}{Bộ tăng tốc GEMM INT8 trên Chipyard SoC}
+\newcommand{\DocPdfTitle}{Hướng dẫn đọc RTL của gemm\_main\_fsm}
+\input{../../../common/spec_style.tex}
+\renewcommand{\theHtable}{\thesection.\arabic{table}}
+\begin{document}
+{\headfont\bfseries\LARGE\color{brand}Theo dõi một tác vụ qua Main FSM}\par
+\vspace{4pt}
+{\small\color{muted}Mã nguồn trong \sig{src/rtl/main_fsm/}. Đối chiếu với \sig{TC_FSM_001}, seed 1, DMA mô hình.}\par
+
+\section{Từ lệnh START đến phản hồi DONE}
+
+Chọn tác vụ đầu của \sig{TC_FSM_001}. Địa chỉ descriptor là
+\sig{0x8000_1000}, kích thước $M=N=K=8$, đầu ra INT32, không dùng bias.
+Word 6 bằng 1, nên tác vụ kết thúc sau một descriptor. Mọi stride thô đều bằng 0.
+
+\begin{spectable}{|L{0.13}|L{0.29}|L{0.575}|}{Các cạnh lên trong trace của tác vụ đầu}{tab:fsm_timeline}{\textbf{Chu kỳ} & \textbf{Sự kiện} & \textbf{Điều cần quan sát}}
+10 & \sig{start_pulse} & Register File đã chốt địa chỉ. Bộ điều khiển kiểm tra sáu bit thấp, xóa lỗi và số job đã ghi. \\\hline
+11, 12 & \sig{R_START}, \sig{R_FETCH} & Bộ Đọc yêu cầu FETCH. Quyền \sig{go_r} được chốt để phát lệnh ở chu kỳ sau. \\\hline
+13 & FETCH & Đích 3, một hàng 16 word, stride 64. Bộ Đọc ghi dữ liệu theo chỉ số word. \\\hline
+40, 73 & LOAD\_A, LOAD\_B & Đọc từ \sig{0x8100_0000} và \sig{0x8100_2000}. Mỗi lệnh có 8 hàng, 2 word/hàng, stride 8 byte. \\\hline
+104 & \sig{pe_start} & Khi nhận job từ slot, bộ Tính chọn bank 0 cho A, B, C. DIM bằng \sig{0x0008_0808}. \\\hline
+134 & \sig{pe_done} & Sau 30 chu kỳ, nhả A và B. Giữ C cho đến khi nhận phản hồi ghi thành công. \\\hline
+136 & STORE\_C & Ghi tới \sig{0x8100_4000}, 8 hàng, 8 word/hàng, stride 32 byte. \\\hline
+210, 211 & \sig{wr_done}, \sig{done_pulse} & Chốt số job hoàn tất bằng 1, sau đó Register File nhận DONE. \\\hline
+\end{spectable}
+
+Tín hiệu \sig{go_s} chỉ lên sau khi bộ Tính đã vào \sig{C_HAND}.
+Do vậy, trong ví dụ trên \sig{pe_done} và \sig{wr_start} cách nhau hai chu kỳ.
+Nếu kênh ghi còn bận, \sig{C_HAND} kéo dài, nhưng không giữ lại các bank đầu vào.
+
+\subsection{Đối chiếu bộ đếm chu kỳ}
+
+Ở tác vụ đầu, \sig{PERF_TOTAL} đếm từ chu kỳ 10 đến hết chu kỳ 211,
+bao gồm cả cạnh Register File nhận xung DONE. Kết quả là 202 chu kỳ.
+Bộ đếm tính tăng 31 lần từ cạnh 104 đến hết cạnh 134, trong khi khoảng cách
+giữa hai cạnh là 30 chu kỳ. Sự khác nhau này xuất phát từ việc
+\sig{o_perf_comp} có hiệu lực ở cả hai đầu khoảng đo.
+
+\subsection{Địa chỉ nào được chụp khi có lỗi?}
+
+\sig{rd_addr} là con trỏ descriptor đang đọc. Khi job qua slot, trường
+\sig{daddr} đi cùng cấu hình. Bộ Ghi chốt trường này vào \sig{wr_addr}
+ở cạnh \sig{go_s}. Nếu STORE lỗi, CPU nhận địa chỉ descriptor của job
+đang ghi, dù bộ Đọc đã chuyển sang một con trỏ khác.
+
+\begin{keypoint}
+Thanh ghi \sig{ERR_DESC_ADDR} lưu con trỏ descriptor. Trong ví dụ này,
+STORE truy cập \sig{0x8100_4000}, còn địa chỉ để kiểm tra lại cấu hình
+job là \sig{0x8000_1000}.
+\end{keypoint}
+
+\clearpage
+\section{Đọc trạng thái khi nhiều job cùng chạy}
+
+Các trạng thái nằm trong \sig{u_ctrl}, \sig{u_rd}, \sig{u_cp} và \sig{u_wr}.
+Mỗi thanh ghi trạng thái bật đúng một bit. Trong bảng dưới, vị trí đầu tiên
+ứng với bit 0. Đọc các tín hiệu trong phạm vi \sig{tb_gemm_main_fsm.dut}.
+
+\begin{spectable}{|L{0.17}|L{0.825}|}{Thứ tự bit của bốn máy trạng thái}{tab:fsm_state}{\textbf{Instance} & \textbf{Trạng thái theo thứ tự bit tăng dần}}
+\sig{u_ctrl} & \sig{T_IDLE}, \sig{T_RUN}, \sig{T_SOFT}, \sig{T_CLR} \\\hline
+\sig{u_rd} & \sig{R_IDLE}, \sig{R_START}, \sig{R_FETCH}, \sig{R_FWAIT}, \sig{R_CHECK}, \sig{R_WAITP}, \sig{R_LBIAS}, \sig{R_LA}, \sig{R_LB}, \sig{R_RB}, \sig{R_LWAIT}, \sig{R_PUSH}, \sig{R_STOP} \\\hline
+\sig{u_cp} & \sig{C_IDLE}, \sig{C_RUN}, \sig{C_HAND} \\\hline
+\sig{u_wr} & \sig{S_IDLE}, \sig{S_RUN} \\\hline
+\end{spectable}
+
+\subsection{Vì sao một job chưa được cấp quyền?}
+
+\begin{itemize}
+\item \textbf{Đọc.} Nếu dừng ở \sig{R_WAITP}, so sánh \sig{rd_idx} với
+\sig{o_desc_done_cnt}. Nếu dừng ở một trạng thái LOAD, xem \sig{bank_free}
+và \sig{i_rd_busy}. Tại \sig{R_PUSH}, job phải chờ \sig{slot_v} hạ.
+\item \textbf{Tính.} Kiểm tra \sig{slot_v}, \sig{c_free} và \sig{i_pe_busy}.
+Khi \sig{slot.bc} trùng với bank đang được STORE sử dụng, bộ Tính phải chờ.
+\item \textbf{Ghi.} Quan sát \sig{cp_hand}, \sig{wr_running} và
+\sig{i_wr_busy}. Sau một phản hồi lỗi, \sig{u_ctrl.blk_idx} có thể chặn
+job đang đợi ghi dù DMA đã rảnh.
+\end{itemize}
+
+\subsection{Tìm lệnh bị chặn đúng cạnh báo lỗi}
+
+Chạy \sig{TC_FSM_011}, seed 1, chọn tác vụ thứ hai. Tại chu kỳ 424,
+\sig{want_c} lên vì job 1 đã vào slot, nhưng \sig{i_wr_error} cũng lên
+cho job 0. So sánh \sig{u_ctrl.err_v} với \sig{u_ctrl.blk_v}. Bản ghi
+lỗi chưa kịp cập nhật, còn \sig{blk_v} đã bằng 1. Quyền \sig{go_c}
+phải bằng 0. Nếu chỉ kiểm tra \sig{err_v}, job 1 sẽ phát \sig{o_pe_start}
+sai ở chu kỳ 425.
+
+\subsection{Hai tình huống dễ nhầm khi đọc waveform}
+
+\paragraph{Dùng lại B.}
+Trong \sig{TC_FSM_010}, bảy job cùng dùng bank B số 0. Chỉ có một LOAD\_B.
+Mỗi lần qua \sig{R_RB}, \sig{u_sb} tăng số lượt đọc còn lại. Nếu
+\sig{i_pe_done} cùng nhả bank đó, số lượt giữ nguyên. Theo dõi thêm
+\sig{o_comp_bank_a} và \sig{o_comp_bank_c} để phân biệt các job liên tiếp.
+
+\paragraph{Lỗi và reset mềm.}
+Trong \sig{TC_FSM_011}, lỗi ở chu kỳ 226 không gây abort. Bộ điều khiển
+đợi PE xong rồi báo ERROR ở chu kỳ 230. Trong \sig{TC_FSM_012}, reset
+đến ở chu kỳ 584, hai tín hiệu abort giữ từ chu kỳ 585 đến 588. Lỗi ghi
+ở chu kỳ 588 không tạo ERROR. Xung \sig{o_soft_clr} ở chu kỳ 590 hủy tác vụ.
+
+\begin{keypoint}
+Mốc trên dùng DMA mô hình, seed 1. Với DMA RTL, thời gian còn phụ thuộc vào
+bắt tay của từng burst AXI. So sánh thứ tự và điều kiện cấp lệnh trước khi
+so sánh số chu kỳ.
+\end{keypoint}
+\end{document}

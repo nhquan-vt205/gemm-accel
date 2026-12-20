@@ -1,0 +1,94 @@
+[*]
+[*] GTKWave preset for gemm_main_fsm unit testbench (Register File, scheduling, bank ownership and DMA)
+[*] Usage: gtkwave <path/to/waves.fst> src/tb/unit/main_fsm/fsm.gtkw
+[*]
+[timestart] 0
+[size] 1500 900
+[treeopen] TOP.
+[treeopen] TOP.tb_gemm_main_fsm.
+[sst_width] 240
+[signals_width] 260
+@200
+-Task
+@28
+TOP.tb_gemm_main_fsm.clk
+@28
+TOP.tb_gemm_main_fsm.rst_n
+@28
+TOP.tb_gemm_main_fsm.start_pulse
+@22
+TOP.tb_gemm_main_fsm.cfg_desc_ptr[31:0]
+@28
+TOP.tb_gemm_main_fsm.soft_req
+@28
+TOP.tb_gemm_main_fsm.soft_busy
+@28
+TOP.tb_gemm_main_fsm.soft_clr
+@28
+TOP.tb_gemm_main_fsm.done_pulse
+@28
+TOP.tb_gemm_main_fsm.err_pulse
+@22
+TOP.tb_gemm_main_fsm.err_code[3:0]
+@22
+TOP.tb_gemm_main_fsm.err_desc_addr[31:0]
+@22
+TOP.tb_gemm_main_fsm.desc_done_cnt[31:0]
+@200
+-Read
+@28
+TOP.tb_gemm_main_fsm.rd_start
+@22
+TOP.tb_gemm_main_fsm.rd_dst[1:0]
+@22
+TOP.tb_gemm_main_fsm.rd_base[31:0]
+@28
+TOP.tb_gemm_main_fsm.rd_bank
+@28
+TOP.tb_gemm_main_fsm.rd_busy
+@28
+TOP.tb_gemm_main_fsm.rd_done
+@28
+TOP.tb_gemm_main_fsm.rd_error
+@28
+TOP.tb_gemm_main_fsm.rd_abort
+@200
+-Compute
+@28
+TOP.tb_gemm_main_fsm.pe_start
+@28
+TOP.tb_gemm_main_fsm.pe_busy
+@28
+TOP.tb_gemm_main_fsm.pe_done
+@28
+TOP.tb_gemm_main_fsm.comp_bank_a
+@28
+TOP.tb_gemm_main_fsm.comp_bank_b
+@28
+TOP.tb_gemm_main_fsm.comp_bank_bias
+@28
+TOP.tb_gemm_main_fsm.comp_bank_c
+@200
+-Write
+@28
+TOP.tb_gemm_main_fsm.wr_start
+@22
+TOP.tb_gemm_main_fsm.wr_base[31:0]
+@28
+TOP.tb_gemm_main_fsm.wr_bank
+@28
+TOP.tb_gemm_main_fsm.wr_busy
+@28
+TOP.tb_gemm_main_fsm.wr_done
+@28
+TOP.tb_gemm_main_fsm.wr_error
+@28
+TOP.tb_gemm_main_fsm.wr_abort
+@200
+-Overlap
+@28
+TOP.tb_gemm_main_fsm.perf_load
+@28
+TOP.tb_gemm_main_fsm.perf_comp
+@28
+TOP.tb_gemm_main_fsm.perf_store
