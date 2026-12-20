@@ -87,7 +87,7 @@ Với ba scale $s_x$, $s_w$, $s_y$ cho activation, trọng số và đầu ra, t
 \sum_k r_x[i][k] \cdot r_w[k][j] \approx s_x s_w \sum_k q_x[i][k] \cdot q_w[k][j] = s_x s_w \cdot C[i][j].
 \label{eq:scale_c}
 \end{equation}
-C là số nguyên có scale $s_x s_w$. Mỗi tích INT8 có độ lớn không quá $2^{14}$, tổng 32 tích không quá $2^{19}$, nên C dùng INT32 là đủ. Muốn cộng bias trực tiếp vào C, bias phải có cùng scale: $b_q[j] = \mathrm{round}(b[j] / (s_x s_w))$, lưu dưới dạng INT32. Bias vì vậy phải được cộng khi C còn ở INT32, trước khi đưa về INT8; cộng sau khi làm tròn sẽ dồn sai số làm tròn của C và của bias vào nhau.
+C là số nguyên có scale $s_x s_w$. Mỗi tích INT8 có độ lớn không quá $2^{14}$, tổng 32 tích không quá $2^{19}$, nên C dùng INT32 là đủ. Muốn cộng bias trực tiếp vào C, bias phải có cùng scale: $b_q[j] = \mathrm{round}(b[j] / (s_x s_w))$, lưu dưới dạng INT32. Bias vì vậy phải được cộng khi C còn ở INT32, trước khi đưa về INT8. Nếu thực hiện phép cộng sau khi làm tròn, sai số làm tròn của C và bias sẽ tích lũy.
 
 Dạng đối xứng bỏ được phép trừ zero point ở mọi MAC. Đổi lại, sau ReLU đầu ra chỉ dùng nửa dương của dải INT8, tức mất một bit độ phân giải.
 
@@ -165,7 +165,7 @@ Chi phí đổi tile & Xuất (drain) $P^2$ kết quả ra ngoài & Nạp lại 
 \end{footnotesize}
 \end{table}
 
-Với OS, tổng tích lũy không rời PE cho tới khi tile xong, nên dây nối giữa các PE chỉ mang INT8 và một tile tính trọn chiều $K$ trong một lượt. Cái giá là phải xuất (drain) $P^2$ kết quả INT32 ra ngoài sau mỗi tile. WS hợp khi cùng một bộ trọng số được dùng cho rất nhiều activation, như ở TPU~\cite{jouppi17}; khi đó chi phí nạp trọng số được chia cho nhiều lượt tính. Trong đề tài, $K \le 32$ và mỗi job chỉ có ít tile, nên OS cho lịch đơn giản nhất: mỗi tile tốn đúng $K$ chu kỳ tính cộng một độ trễ cố định, không phụ thuộc vào việc trọng số có được dùng lại hay không.
+Với OS, tổng tích lũy không rời PE cho tới khi tile xong, nên dây nối giữa các PE chỉ mang INT8 và mỗi tile hoàn tất phép cộng dồn theo chiều $K$ trong một lượt tính. Tuy nhiên, mảng phải xuất (drain) $P^2$ kết quả INT32 ra ngoài sau mỗi tile. WS hợp khi cùng một bộ trọng số được dùng cho rất nhiều activation, như ở TPU~\cite{jouppi17}; khi đó chi phí nạp trọng số được chia cho nhiều lượt tính. Trong đề tài, $K \le 32$ và mỗi job chỉ có ít tile, nên OS cho lịch đơn giản nhất: mỗi tile tốn đúng $K$ chu kỳ tính cộng một độ trễ cố định, không phụ thuộc vào việc trọng số có được dùng lại hay không.
 
 \section{Giao diện AXI4 và SoC Chipyard}
 \label{sec:axi}
@@ -173,7 +173,7 @@ Với OS, tổng tích lũy không rời PE cho tới khi tile xong, nên dây n
 \subsection{AXI4-Lite và AXI4-Full}
 \label{sub:axi4}
 
-AXI4 là giao thức bus trong họ AMBA của ARM~\cite{arm_axi}. Một giao diện AXI4 có năm kênh độc lập, Bảng~\ref{tab:axi_kenh}. Mỗi kênh dùng một cặp tín hiệu handshake \sig{VALID} và \sig{READY}: bên gửi bật \sig{VALID} khi dữ liệu trên kênh hợp lệ, bên nhận bật \sig{READY} khi nhận được, và dữ liệu chỉ được chuyển ở cạnh clock mà cả hai cùng bằng 1. Bên gửi không được chờ \sig{READY} rồi mới bật \sig{VALID}, và khi đã bật \sig{VALID} thì phải giữ nguyên dữ liệu tới khi handshake xong. Hai quy tắc này tránh deadlock giữa hai bên.
+AXI4 là giao thức bus trong họ AMBA của ARM~\cite{arm_axi}. Một giao diện AXI4 gồm năm kênh độc lập như trình bày trong Bảng~\ref{tab:axi_kenh}. Mỗi kênh dùng một cặp tín hiệu handshake \sig{VALID} và \sig{READY}: bên gửi bật \sig{VALID} khi dữ liệu trên kênh hợp lệ, bên nhận bật \sig{READY} khi nhận được, và dữ liệu chỉ được chuyển ở cạnh clock mà cả hai cùng bằng 1. Bên gửi không được chờ \sig{READY} rồi mới bật \sig{VALID}, và khi đã bật \sig{VALID} thì phải giữ nguyên dữ liệu tới khi handshake xong. Hai quy tắc này tránh deadlock giữa hai bên.
 
 \begin{table}[H]
 \centering

@@ -6,7 +6,7 @@
 
 Mỗi lần chạy, bộ tăng tốc xử lý một chuỗi descriptor do CPU dựng sẵn trong DRAM. Mỗi descriptor là một job tính $C = A \times B$, với A có kích thước $M \times K$ và B có kích thước $K \times N$. A và B là số nguyên có dấu 8 bit (INT8), còn C tích lũy trên số nguyên có dấu 32 bit (INT32). Một descriptor giới hạn $1 \le M \le 32$ và $N, K \in \{4, 8, \dots, 32\}$. Ma trận lớn hơn được phần mềm chia thành nhiều descriptor theo từng dải 32 hàng, 32 cột hoặc 32 phần tử của chiều K.
 
-Kết quả ra DRAM ở một trong hai dạng, do bit \sig{POST_EN} của descriptor chọn. Khi \sig{POST_EN = 0}, C được ghi nguyên dạng \sig{INT32}. Khi \sig{POST_EN = 1}, VPU cộng bias theo cột, lượng tử hóa lại về \sig{INT8}, áp ReLU nếu \sig{RELU_EN = 1} rồi clamp về $[-128, 127]$:
+Kết quả ra DRAM ở một trong hai dạng, do bit \sig{POST_EN} của descriptor chọn. Khi \sig{POST_EN = 0}, C được ghi nguyên dạng \sig{INT32}. Khi \sig{POST_EN = 1}, VPU cộng bias theo cột, tái lượng tử hóa về \sig{INT8}, áp ReLU nếu \sig{RELU_EN = 1} rồi clamp về $[-128, 127]$:
 \begin{align}
 acc &= C[i][j] + bias[j] \pmod{2^{32}}, \nonumber\\
 y &= \left(acc \cdot M_0 + 2^{30+sh}\right) \gg (31 + sh), \label{eq:requant}\\
@@ -173,7 +173,7 @@ CPU nối các descriptor thành chuỗi qua \sig{NEXT_PTR}, và descriptor cu�
 Sau khi đọc đủ 16 word, Main FSM kiểm tra descriptor trong một chu kỳ. Descriptor sai bất kỳ điều kiện nào dưới đây thì job lỗi với mã 1:
 \begin{itemize}
   \item M nằm ngoài $[1, 32]$, hoặc N, K không thuộc $\{4, 8, \dots, 32\}$;
-  \item một địa chỉ được dùng không căn 4 byte, hoặc \sig{NEXT_PTR} không căn 64 byte khi \sig{LAST = 0};
+  \item một trong các địa chỉ được sử dụng không nằm trên biên 4 byte, hoặc \sig{NEXT_PTR} không nằm trên biên 64 byte khi \sig{LAST = 0};
   \item một stride khác 0 mà nhỏ hơn độ dài hàng hoặc không là bội của 4;
   \item một bit hay word reserved khác 0;
   \item \sig{RELU_EN = 1} trong khi \sig{POST_EN = 0};

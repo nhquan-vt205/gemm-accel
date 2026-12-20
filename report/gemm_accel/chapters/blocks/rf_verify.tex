@@ -25,7 +25,7 @@ Lệnh và trạng thái & \sig{o_start_pulse} chỉ phát khi chu kỳ trước
 Giả thiết về Main FSM & \sig{i_done_pulse} và \sig{i_err_pulse} chỉ xuất hiện khi đang bận và không trùng chu kỳ. \\
 Giải mã và reset & Đọc \sig{CTRL} và các offset reserved trả về 0. Checker có thêm điều kiện kiểm tra X/Z sau reset. Do các lượt kiểm thử dùng mô phỏng hai trạng thái trên Verilator, kết quả hiện tại chưa xác minh được yêu cầu này. \\
 \midrule
-Scoreboard & \sig{wr_fire} dài một chu kỳ và \sig{bvalid} lên ngay chu kỳ kế; mỗi \sig{wr_fire} mang đúng một lệnh ghi đã gửi theo thứ tự; cuối test không còn lệnh ghi chờ và số \sig{wr_fire} bằng số phản hồi B đã hoàn tất cộng số phản hồi B bị reset hủy. \\
+Scoreboard & \sig{wr_fire} dài một chu kỳ và \sig{bvalid} lên ngay chu kỳ kế; mỗi \sig{wr_fire} mang đúng một lệnh ghi đã gửi theo thứ tự; khi kết thúc ca kiểm thử, không còn lệnh ghi nào đang chờ xử lý và số \sig{wr_fire} bằng số phản hồi B đã hoàn tất cộng số phản hồi B bị reset hủy. \\
 \midrule
 \sig{cover property} (8) & B chờ BREADY, R chờ RREADY, AW trước W, W trước AW, \sig{START} được chấp nhận, \sig{SOFT_RESET} khi bận, \sig{i_soft_clr} khi bận, \sig{i_soft_clr} trùng chu kỳ \sig{i_done_pulse}. \\
 \bottomrule

@@ -40,8 +40,8 @@ tra vẫn đang chạy.
 \sig{TC_FSM_007} & Write error & Lỗi ở lần STORE đầu tiên, sau đó chạy chuỗi mới. & Mã 3, bỏ job còn trong \sig{slot} và \sig{C_HAND}, không ghi tới địa chỉ cũ. \\
 \sig{TC_FSM_008} & Error priority & FETCH của job 2 lỗi trước khi kênh ghi báo lỗi STORE của job 0. & Giữ mã 3 của job 0, \sig{DESC_DONE_CNT} bằng 0. \\
 \sig{TC_FSM_009} & Soft reset & Soft reset khi không có tác vụ, trong FETCH, LOAD, tính, ghi, trùng \sig{wr_done} và khi hai kênh cùng bận. & Một xung \sig{soft_clr} sau khi DMA rỗi, không phát DONE hay ERROR, giữ \sig{DESC_PTR}, PERF về 0, tác vụ sau đạt. \\
-\sig{TC_FSM_010} & Phase overlap \& banks & Bảy job $M=N=K=32$ dùng lại B, kéo dài thời gian ghi. & Không nạp đè bank, hai bank C độc lập, có chu kỳ cả ba pha cùng chạy. \\
-\sig{TC_FSM_011} & Same-edge errors & Lỗi đọc và ghi cùng cạnh. Lỗi ghi trùng cạnh cấp COMPUTE. & Giữ lỗi của job có chỉ số nhỏ nhất, không cấp COMPUTE cho job bị chặn. \\
+\sig{TC_FSM_010} & Phase overlap \& banks & Bảy job $M=N=K=32$ dùng lại B, kéo dài thời gian ghi. & Không ghi đè dữ liệu đang dùng trong bank, hai bank C độc lập, có chu kỳ cả ba pha cùng chạy. \\
+\sig{TC_FSM_011} & Same-edge errors & Lỗi đọc và lỗi ghi xảy ra cùng cạnh clock. Lỗi ghi xảy ra tại cạnh clock cấp lệnh COMPUTE. & Giữ lỗi của job có chỉ số nhỏ nhất, không cấp COMPUTE cho job bị chặn. \\
 \sig{TC_FSM_012} & Reset races & Reset trùng lần ghi cuối thành công. Reset khi hai kênh bận và kênh ghi báo lỗi. & Tác vụ bị hủy không phát DONE hay ERROR. \\
 \sig{TC_FSM_013} & Reset with pending transfers & Reset khi không có tác vụ và trong FETCH, LOAD, tính, ghi của job $M=N=K=32$. & Không xóa khi còn burst hoặc phản hồi B, không chờ PE, mỗi lần chạy lại đều DONE. \\
 \sig{TC_FSM_014} & 4~KiB boundary & Hàng A, B, C và BIAS vượt biên 4\,KiB với INT32, INT8 và stride tới 65\,532 byte. & Đúng tham số lệnh và địa chỉ từng word, không burst nào vượt biên 4\,KiB. \\

@@ -126,8 +126,8 @@ mà không phát lệnh DMA. Nếu job trước tính xong trên bank B này t�
 cạnh clock đó, bộ đếm vừa tăng vừa giảm nên giữ nguyên giá trị. Nếu thiết
 kế chỉ thực hiện phép giảm, bank B có thể bị nạp dữ liệu mới trong khi job
 sau vẫn cần dữ liệu cũ. Trong \sig{TC_FSM_015}, mô hình DMA trì hoãn lệnh nạp
-A của các job dùng lại B cho tới khi job trước còn hai chu kỳ tính. Cách
-này tạo ra hai lần \sig{R_RB} trùng cạnh với \sig{pe_done} trong mỗi lượt chạy.
+A của các job dùng lại B cho tới khi job trước còn hai chu kỳ tính. Nhờ
+đó, trong mỗi lượt chạy có hai lần \sig{R_RB} và \sig{pe_done} xuất hiện tại cùng một cạnh clock.
 
 Khi descriptor bật \sig{WAIT_PREV}, bộ điều khiển đọc vẫn được FETCH
 descriptor đó trước khi job trước kết thúc, nhưng chỉ phát lệnh LOAD khi

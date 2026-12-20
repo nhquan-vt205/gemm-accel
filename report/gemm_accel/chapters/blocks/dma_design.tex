@@ -202,7 +202,7 @@ Module \sig{gemm_dma_engine} nối hai nhánh Read/Write và tạo tín hiệu \
 Module \sig{gemm_dma_agen} có hai instance (\sig{u_agen_rd} và \sig{u_agen_wr}) để hai nhánh chạy song song. Khối tạo địa chỉ dùng bốn kỹ thuật:
 
 \begin{enumerate}
-\item \textbf{Gộp đoạn liên tục và tách đoạn có khoảng hở (\sig{is_contig}):} Các hàng trên DRAM có thể nằm liền nhau (\sig{stride == 4 * rwords}) hoặc cách nhau khi tile được cắt từ ma trận lớn hơn. Nếu luôn tách mỗi hàng thành một đoạn, tile $32 \times 8$ thành 32 lệnh \sig{AR/AW} chỉ dài 8 beat. Nếu gộp cả khi có khoảng hở, DMA đọc thừa hoặc ghi đè phần tử của ma trận ngoài tile. AGEN phát hiện vùng liên tục ngay ở chu kỳ \sig{i_load} (Đoạn mã~\ref{lst:dma_agen_contig}):
+\item \textbf{Gộp các đoạn liền nhau và tách các đoạn cách nhau trong bộ nhớ (\sig{is_contig}):} Các hàng trên DRAM có thể nằm liền nhau (\sig{stride == 4 * rwords}) hoặc cách nhau khi tile được cắt từ ma trận lớn hơn. Nếu luôn tách mỗi hàng thành một đoạn, tile $32 \times 8$ thành 32 lệnh \sig{AR/AW} chỉ dài 8 beat. Nếu gộp cả khi có khoảng hở, DMA đọc thừa hoặc ghi đè phần tử của ma trận ngoài tile. AGEN phát hiện vùng liên tục ngay ở chu kỳ \sig{i_load} (Đoạn mã~\ref{lst:dma_agen_contig}):
 
 \begin{lstlisting}[caption={Gộp đoạn liên tục và cắt burst trong \sig{gemm_dma_agen}},label={lst:dma_agen_contig}]
 function automatic logic [8:0] calc_beats(
@@ -246,7 +246,7 @@ Khi \sig{is_contig = 1}, toàn bộ \sig{rows * rwords} word (tối đa $32\time
 \endgroup
 \end{table}
 
-\item \textbf{Tính địa chỉ 2D bằng cộng dồn và chốt trước burst kế tiếp:} Thay cho bộ nhân $6 \times 16$ tính $base + r \cdot stride$, AGEN dùng hai thanh ghi 32 bit \sig{seg_base} và \sig{cur_addr} cộng dồn tuần tự: bên trong cùng một đoạn thì cập nhật \sig{cur_addr <= cur_addr + 4 * o_burst_beats}, còn khi chuyển sang đoạn mới thì tăng \sig{seg_base <= seg_base + {16'd0, stride}} đồng thời đặt \sig{cur_addr} về đúng địa chỉ cơ sở mới. Nối \sig{16'd0} vào phía cao giữ \sig{stride} là số không dấu, nên phép cộng vẫn đúng khi \sig{stride[15] = 1} (bước từ 32~KiB tới gần 64~KiB). Tại xung \sig{i_load} và \sig{i_burst_next}, AGEN chốt sẵn địa chỉ và độ dài burst kế tiếp vào \sig{o_burst_addr} và \sig{o_burst_beats}, nên \sig{AR}/\sig{AW} lấy thẳng từ flip-flop.
+\item \textbf{Tính địa chỉ 2D bằng cộng dồn và chốt trước burst kế tiếp:} Thay cho bộ nhân $6 \times 16$ tính $base + r \cdot stride$, AGEN dùng hai thanh ghi 32 bit \sig{seg_base} và \sig{cur_addr} cộng dồn tuần tự: bên trong cùng một đoạn thì cập nhật \sig{cur_addr <= cur_addr + 4 * o_burst_beats}, còn khi chuyển sang đoạn mới thì tăng \sig{seg_base <= seg_base + {16'd0, stride}} đồng thời đặt \sig{cur_addr} về đúng địa chỉ cơ sở mới. AGEN nối \sig{16'd0} vào các bit cao của \sig{stride} để giữ biểu diễn không dấu. Nhờ đó, phép cộng vẫn đúng khi \sig{stride[15] = 1} (bước từ 32~KiB tới gần 64~KiB). Tại xung \sig{i_load} và \sig{i_burst_next}, AGEN chốt sẵn địa chỉ và độ dài burst kế tiếp vào \sig{o_burst_addr} và \sig{o_burst_beats}, nên các tín hiệu \sig{AR}/\sig{AW} được đưa ra trực tiếp từ các flip-flop.
 
 \item \textbf{Bộ đếm $(r, w)$ độc lập với ranh giới burst và ánh xạ địa chỉ SPM:} Cách cắt burst phía DRAM không ảnh hưởng tới địa chỉ trong SPM. Cặp thanh ghi $(r, w)$ chỉ tăng khi một word được truyền xong (\sig{i_word_next}), và địa chỉ SPM chỉ là phép nối bit, không cần bộ cộng:
 {\small
@@ -349,7 +349,7 @@ Yêu cầu dừng \sig{i_*_abort = 1} đơn lẻ & Giữ \sig{abort_seen <= 1}, 
 
 Kênh ghi (\sig{STORE_C}) cần một FIFO đồng bộ 4$\times$32 bit (\sig{gemm_dma_wfifo}) giữa cổng đọc buffer C và kênh \sig{W}. buffer C trả dữ liệu sau 1 chu kỳ (đọc ở $t$, dữ liệu về ở $t+1$), còn AXI4 cấm đổi \sig{m_axi_wdata} và \sig{m_axi_wlast} khi \sig{m_axi_wvalid = 1} và \sig{m_axi_wready = 0}. Không có FIFO, word đọc ra ở $t+1$ sẽ mất khi slave hạ \sig{wready}.
 
-Để \sig{m_axi_wdata} lấy thẳng từ một thanh ghi thay vì qua mux đọc mảng \sig{mem[0:3]}, FIFO giữ phần tử đầu trong thanh ghi \sig{head} (Đoạn mã~\ref{lst:dma_wfifo_head}). \sig{i_din} được ghi thẳng vào \sig{head} trong hai trường hợp. Trường hợp thứ nhất là hàng đợi rỗng (\sig{cnt == 0}). Trường hợp thứ hai là phần tử cuối được rút ra đúng chu kỳ có dữ liệu mới đẩy vào (\sig{cnt == 1 && i_pop && i_push}). Khi rút ra lúc còn từ hai phần tử trở lên (\sig{cnt > 1}), \sig{mem[rd_ptr + 1]} được nạp vào \sig{head} ở cùng cạnh clock.
+Để \sig{m_axi_wdata} lấy thẳng từ một thanh ghi thay vì qua mux đọc mảng \sig{mem[0:3]}, FIFO giữ phần tử đầu trong thanh ghi \sig{head} (Đoạn mã~\ref{lst:dma_wfifo_head}). \sig{i_din} được ghi thẳng vào \sig{head} trong hai trường hợp. Trường hợp thứ nhất là hàng đợi rỗng (\sig{cnt == 0}). Trường hợp thứ hai là phần tử cuối được lấy khỏi FIFO trong cùng chu kỳ mà một phần tử mới được đưa vào (\sig{cnt == 1 && i_pop && i_push}). Khi lấy một phần tử ra khỏi FIFO đang chứa ít nhất hai phần tử (\sig{cnt > 1}), \sig{mem[rd_ptr + 1]} được nạp vào \sig{head} ở cùng cạnh clock.
 
 \begin{lstlisting}[caption={Thanh ghi head trong \sig{gemm_dma_wfifo}},label={lst:dma_wfifo_head}]
 always_ff @(posedge clk) begin
@@ -368,7 +368,7 @@ Vòng đọc SPM dài 2 chu kỳ (1 chu kỳ chờ SPM, 1 chu kỳ ghi vào \sig
 
 \subsubsection{Kênh Write (\sig{gemm_dma_wr}) và cơ chế Credit 1 bit \sig{inflight}}
 
-Dữ liệu buffer C về sau lệnh đọc 1 chu kỳ. Giả sử chỉ xét \sig{i_wfifo_cnt < 4} để phát lệnh đọc ở chu kỳ $t$. FIFO đang chứa 3 phần tử, một word đọc từ $t-1$ sắp về và \sig{m_axi_wready = 0}. Khi đó FIFO tràn ở $t+1$. \sig{gemm_dma_wr} tính thêm word đang trên đường về bằng credit 1 bit \sig{inflight} (Đoạn mã~\ref{lst:dma_wr_credit}), nên FIFO đầy được cả 4 ô mà không tràn:
+Dữ liệu từ buffer C được trả về sau lệnh đọc 1 chu kỳ. Giả sử chỉ xét \sig{i_wfifo_cnt < 4} để phát lệnh đọc ở chu kỳ $t$. FIFO đang chứa 3 phần tử, một word được yêu cầu ở chu kỳ $t-1$ chưa được trả về và \sig{m_axi_wready = 0}. Khi đó FIFO tràn ở $t+1$. \sig{gemm_dma_wr} tính cả word đang chờ trả về bằng credit 1 bit \sig{inflight} (Đoạn mã~\ref{lst:dma_wr_credit}), nên FIFO có thể dùng cả 4 ô mà không tràn:
 
 \begin{lstlisting}[caption={Cơ chế Credit 1 bit \sig{inflight} và điều kiện rời \sig{WR_BURST}},label={lst:dma_wr_credit}]
 assign spm_rd_fire    = o_spm_rd_valid && i_spm_rd_ready;
@@ -400,7 +400,7 @@ $t_0+2$ & \sig{WR_BURST} & Bật \sig{awvalid=1}, phát \sig{RD(addr=0)} & Đang
 $t_0+3$ & \sig{WR_BURST} & \sig{AW} handshake; \sig{RD0} về, phát \sig{RD(1)} & Bypass \sig{RD0} lên \sig{head} (\sig{cnt=1}) & Sẵn sàng bật \sig{wvalid=1} \\
 $t_0+4 \dots 7$ & \sig{WR_BURST} & Phát \sig{RD(2,3)}; đẩy liên tiếp vào FIFO & Nạp liên tục qua \sig{head}/\sig{mem} & Handshake beat 0..3; \sig{wlast=1} ở $t_0+7$ \\
 $t_0+8$ & \sig{WR_RESP} & Chờ \sig{m_axi_bvalid=1}, kiểm \sig{bresp} & Rỗng (\sig{cnt=0}) & \sig{m_axi_bready=1} nhận phản hồi \\
-$t_0+9$ & \sig{WR_NEXT} & \sig{has_burst=0} $\rightarrow$ nhảy sang \sig{WR_FIN} & Rỗng (\sig{cnt=0}) & Xuất \sig{o_wr_done=1} đến $t_0+10$ \\
+$t_0+9$ & \sig{WR_NEXT} & \sig{has_burst=0} $\rightarrow$ chuyển sang \sig{WR_FIN} & Rỗng (\sig{cnt=0}) & Xuất \sig{o_wr_done=1} đến $t_0+10$ \\
 \bottomrule
 \end{tabular}
 \endgroup

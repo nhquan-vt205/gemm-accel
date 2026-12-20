@@ -15,11 +15,11 @@ Bộ xử lý RISC-V nhỏ dùng trong hệ thống nhúng, như lõi Rocket~\ci
 
 \begin{itemize}
   \item Register File: nhận cấu hình và báo trạng thái cho CPU qua AXI4-Lite, đếm số chu kỳ của từng pha.
-  \item Main FSM: đọc chuỗi job descriptor trong DRAM và điều phối ba pha LOAD, COMPUTE, STORE của từng job.
+  \item Main FSM: đọc từ DRAM chuỗi descriptor mô tả các job và điều phối ba pha LOAD, COMPUTE, STORE của từng job.
   \item DMA Engine: chuyển A, B, BIAS từ DRAM vào bộ nhớ nội bộ và chuyển C từ bộ nhớ nội bộ ra DRAM bằng burst AXI4.
   \item Scratchpad Memory (SPM): các buffer A, B, C hai bank ping-pong và buffer BIAS, trả dữ liệu đọc sau đúng một chu kỳ.
   \item Systolic Array: lưới $8 \times 8$ phần tử xử lý (Processing Element - PE) theo dataflow output-stationary, nhân INT8 và cộng dồn INT32.
-  \item Vector Post-Processing Unit (VPU): cộng bias, requantization, ReLU và clamp về INT8 trên từng row segment trước khi ghi vào buffer C.
+  \item Vector Post-Processing Unit (VPU): cộng bias, tái lượng tử hóa (requantization), áp dụng ReLU và clamp về INT8 trên từng đoạn hàng (row segment) trước khi ghi vào buffer C.
 \end{itemize}
 
 Nhờ SPM có hai bank, Systolic Array tính job hiện tại trên một bank trong khi DMA nạp job kế tiếp vào bank kia và ghi kết quả của job trước ra DRAM. CPU chỉ cần ghi địa chỉ descriptor đầu chuỗi và một bit START; cả chuỗi job chạy mà không cần CPU can thiệp.
@@ -36,7 +36,7 @@ Nhờ SPM có hai bank, Systolic Array tính job hiện tại trên một bank t
   \item Đo số chu kỳ của từng pha, tỉ lệ sử dụng PE và mức lợi khi các pha chạy chồng nhau.
 \end{enumerate}
 
-Phạm vi của đồ án dừng ở kiểm chứng bằng mô phỏng. Tổng hợp, hiện thực trên FPGA, ghép vào SoC Chipyard và viết driver cho Rocket để lại cho giai đoạn sau. Mọi số liệu hiệu năng trong báo cáo vì vậy tính theo chu kỳ clock, không theo thời gian thực.
+Phạm vi của đồ án dừng ở kiểm chứng bằng mô phỏng. Các công việc tổng hợp RTL, triển khai trên FPGA, tích hợp vào SoC Chipyard và viết driver cho Rocket thuộc giai đoạn tiếp theo. Vì vậy, báo cáo đánh giá hiệu năng theo số chu kỳ clock thay vì thời gian thực.
 
 \section{Phương pháp thực hiện}
 \label{sec:phuong_phap}

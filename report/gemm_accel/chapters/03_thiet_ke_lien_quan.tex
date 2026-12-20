@@ -10,7 +10,7 @@ Eyeriss~\cite{chen16} đề xuất dataflow row-stationary cho lớp tích chậ
 
 Gemmini~\cite{genc21} là bộ sinh systolic array dùng chung hạ tầng Chipyard với đề tài. Mảng mặc định nhân INT8 và cộng dồn 32 bit, và có thể chọn dataflow OS hoặc WS khi chạy. SCALE-Sim~\cite{samajdar18} mô phỏng ba dataflow OS, WS và IS trên nhiều kích thước lớp và cho thấy không có dataflow nào tốt nhất cho mọi lớp; dataflow tốt nhất phụ thuộc vào hình dạng $M$, $N$, $K$ và kích thước mảng.
 
-Đề tài dùng mảng $8 \times 8$ theo dataflow output-stationary. Mỗi job có $K \le 32$, nên một tile tính trọn chiều $K$ trong một lượt mà không cần tổng riêng phần INT32 đi qua các PE. Dây nối giữa hai PE kề nhau chỉ mang INT8 và cờ, còn mỗi tile tốn đúng $K$ chu kỳ tính cộng một độ trễ cố định. Lịch cố định này cho phép Systolic Array không cần handshake với SPM và VPU.
+Đề tài dùng mảng $8 \times 8$ theo dataflow output-stationary. Mỗi job có $K \le 32$, nên mỗi tile hoàn tất phép cộng dồn theo chiều $K$ trong một lượt tính mà không cần tổng riêng phần INT32 đi qua các PE. Dây nối giữa hai PE kề nhau chỉ mang INT8 và cờ, còn mỗi tile tốn đúng $K$ chu kỳ tính cộng một độ trễ cố định. Lịch cố định này cho phép Systolic Array không cần handshake với SPM và VPU.
 
 \section{Bộ nhớ nội bộ}
 \label{sec:lq_bonho}
@@ -19,14 +19,14 @@ Các bộ tăng tốc trên đều đặt bộ đệm trên chip giữa DRAM và
 
 Mảng tính toán cần đọc nhiều phần tử trong cùng một chu kỳ: hàng A của tám PE biên trái và cột B của tám PE biên trên. Một khối RAM chỉ có một hoặc hai cổng, nên có ba cách để có đủ băng thông. Cách thứ nhất là nhân bản bộ nhớ để mỗi cổng đọc có một bản sao~\cite{laforest10}, tốn dung lượng tỉ lệ với số cổng. Cách thứ hai là chia bộ nhớ thành nhiều bank nhỏ sao cho các phần tử đọc cùng lúc nằm ở các bank khác nhau~\cite{cong11,wang13}. Cách thứ ba là chọn độ rộng word bằng đúng số phần tử cần đọc, để một lần đọc trả đủ dữ liệu.
 
-SPM của đề tài kết hợp cách thứ hai và thứ ba. A, B, C và BIAS nằm ở bốn buffer riêng, nên Systolic Array, VPU và DMA đọc ghi các buffer khác nhau cùng lúc mà không tranh cổng. Mỗi buffer chia thành các sub-bank theo chỉ số phần tử, để Systolic Array đọc tám phần tử INT8 của một hàng A hoặc một cột B trong một chu kỳ. A, B và C có hai bank theo kiểu double buffer: DMA đọc ghi một bank trong khi Systolic Array và VPU dùng bank kia. Khác Gemmini, việc chọn bank do Main FSM làm theo chuỗi descriptor, không do phần mềm.
+SPM của đề tài kết hợp cách thứ hai và thứ ba. A, B, C và BIAS nằm ở bốn buffer riêng, nên Systolic Array, VPU và DMA có thể đọc và ghi đồng thời trên các buffer khác nhau mà không xảy ra tranh chấp cổng truy cập. Mỗi buffer chia thành các sub-bank theo chỉ số phần tử, để Systolic Array đọc tám phần tử INT8 của một hàng A hoặc một cột B trong một chu kỳ. A, B và C có hai bank theo kiểu double buffer: DMA đọc ghi một bank trong khi Systolic Array và VPU dùng bank kia. Khác Gemmini, việc chọn bank do Main FSM làm theo chuỗi descriptor, không do phần mềm.
 
 \section{Khối hậu xử lý và requantization}
 \label{sec:lq_vpu}
 
 TPU đặt khối Activation sau accumulator: kết quả 32 bit đi qua hàm phi tuyến rồi mới ghi về Unified Buffer làm đầu vào cho lớp sau~\cite{jouppi17}. Gemmini đặt bước scale và ReLU trên đường đọc dữ liệu ra khỏi accumulator, nên kết quả INT32 được đưa về INT8 ngay khi chuyển ra~\cite{genc21}. Cả hai đều xử lý kết quả sau khi đã nằm trong bộ đệm 32 bit.
 
-VPU của đề tài nối thẳng sau Drain của Systolic Array. Mỗi chu kỳ VPU nhận một row segment gồm 8 giá trị INT32, cộng bias, requantization, ReLU, clamp, rồi ghi vào buffer C dưới dạng INT8 hoặc giữ INT32. Kết quả đi thẳng từ thanh ghi trong PE qua VPU vào buffer C, không qua một bộ đệm 32 bit trung gian. Khi ghi dạng INT8, kết quả chỉ chiếm một phần tư dung lượng so với INT32, và STORE cũng chỉ ghi một phần tư số beat. Phương trình requantization theo cách làm số nguyên của~\cite{jacob18}, với hai khác biệt: không có zero point và làm tròn round half-up. Golden model vì vậy phải dùng đúng phương trình~\eqref{eq:requant}, không dùng kết quả của thư viện suy luận có sẵn để so từng bit.
+Trong thiết kế này, VPU được nối trực tiếp với đầu ra của khối Drain thuộc Systolic Array. Mỗi chu kỳ, VPU nhận một row segment gồm 8 giá trị INT32, cộng bias, tái lượng tử hóa, áp dụng ReLU và clamp, rồi ghi vào buffer C dưới dạng INT8 hoặc giữ INT32. Kết quả đi thẳng từ thanh ghi trong PE qua VPU vào buffer C, không qua một bộ đệm 32 bit trung gian. Khi ghi dạng INT8, kết quả chỉ chiếm một phần tư dung lượng so với INT32, và STORE cũng chỉ ghi một phần tư số beat. Phương trình requantization sử dụng phương pháp tính toán bằng số nguyên trong~\cite{jacob18}, với hai điểm khác biệt là không có zero point và làm tròn theo quy tắc round half-up. Golden model vì vậy phải dùng đúng phương trình~\eqref{eq:requant}, không dùng kết quả của thư viện suy luận có sẵn để so từng bit.
 
 \section{Kết luận chương 3}
 \label{sec:kl_ch3}

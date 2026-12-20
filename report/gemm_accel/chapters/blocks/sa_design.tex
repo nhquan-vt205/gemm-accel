@@ -51,12 +51,12 @@ Bảng~\ref{tab:sa_ports} liệt kê các cổng của khối.
 Dữ liệu đi theo một chiều từ trên xuống trong Hình~\ref{fig:sa_arch}:
 \begin{itemize}
   \item \sig{gemm_tile_seq} (\sig{u_seq}) đếm tile và bước $k$, phát yêu cầu đọc SPM và gửi thông tin của từng tile (metadata) cho khối Drain.
-  \item \sig{gemm_skew} (\sig{u_skew}) chốt dữ liệu SPM vào một tầng đầu vào, rồi làm trễ lane A thứ $r$ thêm $r$ chu kỳ và lane B thứ $c$ thêm $c$ chu kỳ để hai toán hạng gặp nhau đúng PE.
+  \item \sig{gemm_skew} (\sig{u_skew}) chốt dữ liệu SPM vào một tầng đầu vào, rồi làm trễ lane A thứ $r$ thêm $r$ chu kỳ và lane B thứ $c$ thêm $c$ chu kỳ để hai toán hạng đến đúng PE trong cùng chu kỳ.
   \item \sig{gemm_pe_grid} (\sig{u_grid}) gồm $8 \times 8$ PE; A chảy sang phải, B chảy xuống dưới, mỗi PE một chu kỳ.
   \item \sig{gemm_drain} (\sig{u_drain}) lấy hàng PE vừa tính xong, ghép với metadata và xuất row segment sang VPU.
   \item Logic ở module top tạo \sig{o_busy} và trễ tín hiệu ``row segment cuối'' thêm 5 chu kỳ thành \sig{o_pe_done}.
 \end{itemize}
-Giữa các module không có handshake; mọi module chạy theo nhịp do \sig{gemm_tile_seq} đặt ra.
+Giữa các module không có handshake. Các module hoạt động theo lịch chu kỳ do \sig{gemm_tile_seq} điều phối.
 
 \begin{figure}[htbp]
 \centering
@@ -220,7 +220,7 @@ Double buffer \sig{acc}/\sig{res} & Một thanh ghi tích lũy & Tính tile mớ
 
 Phương án gần nhất với cùng 64 bộ MAC là mảng broadcast: phần tử $A[i_0 + r][k]$ được đưa cùng lúc tới cả 8 PE của hàng $r$, còn $B[k][j_0 + c]$ tới cả 8 PE của cột $c$. Mảng này không cần chuỗi skew và cho kết quả sớm hơn, vì dữ liệu không phải đi qua từng PE. Đổi lại, mỗi bit của A và B phải tới $P$ đích trong cùng một chu kỳ qua một dây chạy suốt hàng hoặc cột. Khi lưới lớn lên, cả fanout và độ dài dây đều tăng theo $P$, nên đường dài nhất kéo dài theo kích thước lưới.
 
-Mảng systolic chỉ cho dữ liệu đi giữa hai PE kề nhau qua thanh ghi~\cite{kung82}. Mỗi tín hiệu dữ liệu vì vậy chỉ có một đích, và chuỗi logic dài nhất nằm gọn trong một PE, gồm bộ nhân $8 \times 8$, bộ cộng 32 bit và mux \sig{first} (Đoạn mã~\ref{lst:sa_pe}). Chuỗi này không đổi khi lưới tăng từ $8 \times 8$ lên $16 \times 16$. Đây là lý do systolic array được dùng cho khối nhân ma trận của những bộ tăng tốc rất lớn như TPU, với 65\,536 bộ MAC 8 bit~\cite{jouppi17}. Cái giá phải trả gồm 694 bit thanh ghi ở tầng đầu vào và chuỗi skew, cùng độ trễ để dữ liệu đi qua lưới. Phần trễ này cộng với độ trễ VPU tạo thành 23 chu kỳ cố định trong công thức~(\ref{eq:sa_t}), và mỗi lượt tính chỉ chịu một lần.
+Mảng systolic chỉ cho dữ liệu đi giữa hai PE kề nhau qua thanh ghi~\cite{kung82}. Mỗi tín hiệu dữ liệu vì vậy chỉ có một đích, và chuỗi logic dài nhất nằm trong một PE, gồm bộ nhân $8 \times 8$, bộ cộng 32 bit và mux \sig{first} (Đoạn mã~\ref{lst:sa_pe}). Chuỗi này không đổi khi lưới tăng từ $8 \times 8$ lên $16 \times 16$. Đây là lý do systolic array được dùng cho khối nhân ma trận của những bộ tăng tốc rất lớn như TPU, với 65\,536 bộ MAC 8 bit~\cite{jouppi17}. Cái giá phải trả gồm 694 bit thanh ghi ở tầng đầu vào và chuỗi skew, cùng độ trễ để dữ liệu đi qua lưới. Phần trễ này cộng với độ trễ VPU tạo thành 23 chu kỳ cố định trong công thức~(\ref{eq:sa_t}), và mỗi lượt tính chỉ chịu một lần.
 
 \subsubsection{Kiểu dataflow}
 
@@ -248,7 +248,7 @@ Nạp lại phần tử giữ yên & không & 16 lần nạp khối $8 \times 8$
 
 Với WS, mỗi khối $8 \times 8$ của B chỉ đóng góp 8 trong 32 số hạng của một phần tử C. Tile $32 \times 32 \times 32$ có $4 \times 4 = 16$ khối B, nên lưới đẩy ra $16 \times 32 \times 8 = 4096$ tổng riêng phần. Các tổng này phải được cộng dồn ngoài lưới thành 1024 giá trị cuối. Mỗi PE WS cần khoảng 57 bit thanh ghi. Con số này gồm trọng số 8 bit, trọng số nạp trước 8 bit để không dừng lưới khi đổi khối, A 8 bit, tổng riêng phần 32 bit và cờ hợp lệ.
 
-OS phù hợp với thiết kế này vì hai lý do. Thứ nhất, $K \le 32$ trong một tile nên cả tổng tích lũy nằm gọn trong PE, và tổng chỉ rời PE một lần khi đã đủ. Lưu lượng ra khỏi lưới vì thế giảm 4 lần, và không cần bộ cộng dồn ngoài lưới. Thứ hai, VPU cộng bias, lượng tử hóa và ReLU trên tổng cuối, nên nhận thẳng từng row segment từ khối Drain mà không phải chờ cộng dồn. Phần phải trả là 64 bit thanh ghi \sig{acc} và \sig{res} trong mỗi PE, tổng cộng 4096 bit cho cả lưới, cùng cổng drain 256 bit.
+OS phù hợp với thiết kế này vì hai lý do. Thứ nhất, $K \le 32$ trong một tile nên PE lưu được toàn bộ tổng tích lũy và chỉ xuất tổng một lần sau khi hoàn tất phép cộng dồn. Lưu lượng ra khỏi lưới vì thế giảm 4 lần, và không cần bộ cộng dồn ngoài lưới. Thứ hai, VPU cộng bias, lượng tử hóa và ReLU trên tổng cuối, nên nhận thẳng từng row segment từ khối Drain mà không phải chờ cộng dồn. Phần phải trả là 64 bit thanh ghi \sig{acc} và \sig{res} trong mỗi PE, tổng cộng 4096 bit cho cả lưới, cùng cổng drain 256 bit.
 
 \subsubsection{Kích thước lưới}
 

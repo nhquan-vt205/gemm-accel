@@ -24,7 +24,7 @@ GNU Make & Một giao diện lệnh chung cho mô phỏng, regression, lint và 
 \end{footnotesize}
 \end{table}
 
-Testbench unit của mỗi khối có cùng cách tổ chức, Hình~\ref{fig:tb_arch}. Harness của testbench khởi tạo DUT, driver, các BFM, scoreboard và SVA checker. Testcase không nằm trong harness. Directed test là một chuỗi lệnh gọi API của driver. Testcase dữ liệu là chuỗi kích thích do generator Python sinh, được một testcase chung đọc và phát lại. Nhờ vậy một harness chạy được mọi testcase của khối mà không phải biên dịch lại phần kiểm tra.
+Testbench unit của mỗi khối có cùng cách tổ chức như trong Hình~\ref{fig:tb_arch}. Harness của testbench khởi tạo DUT, driver, các BFM, bộ đối chiếu kết quả (scoreboard) và SVA checker. Testcase không nằm trong harness. Directed test là một chuỗi lệnh gọi API của driver. Testcase dữ liệu là chuỗi kích thích do generator Python sinh, được một testcase chung đọc và phát lại. Nhờ vậy một harness chạy được mọi testcase của khối mà không phải biên dịch lại phần kiểm tra.
 
 \begin{figure}[H]
 \centering
@@ -70,7 +70,7 @@ Mọi giá trị kỳ vọng đều do mô hình Python tính, không testcase n
 
 Golden model tự kiểm lại ví dụ số ở mục~\ref{sec:luong_tu}, gồm $C$ và kết quả sau requantization, để chắc golden model đúng trước khi dùng nó làm chuẩn.
 
-Kết quả số học chưa đủ, vì Systolic Array, VPU và SPM chạy theo lịch cố định. Mỗi khối vì vậy có thêm một mô hình chu kỳ cho biết mỗi lệnh đọc, ghi và mỗi xung ra xuất hiện ở chu kỳ nào, Bảng~\ref{tab:models}. Scoreboard so đầu ra DUT với mô hình ở đúng chu kỳ, nên một lệnh đọc sớm hay trễ một chu kỳ cũng bị báo lỗi dù dữ liệu cuối cùng vẫn đúng.
+Kết quả số học chưa đủ, vì Systolic Array, VPU và SPM chạy theo lịch cố định. Vì vậy, mỗi khối có thêm một mô hình xác định chu kỳ xuất hiện của từng lệnh đọc, lệnh ghi và xung đầu ra (Bảng~\ref{tab:models}). Scoreboard đối chiếu đầu ra của DUT với mô hình ở đúng chu kỳ, nên một lệnh đọc sớm hay trễ một chu kỳ cũng bị báo lỗi dù dữ liệu cuối cùng vẫn đúng.
 
 \begin{table}[H]
 \centering
@@ -92,9 +92,9 @@ Mô hình lập lịch (Main FSM và top) & Thứ tự pha và lệnh DMA của 
 \end{footnotesize}
 \end{table}
 
-Ở cấp top, mô hình lập lịch chạy chuỗi descriptor theo thứ tự tuần tự, đọc A, B, BIAS từ nội dung DRAM, gọi golden model rồi ghi C ngược vào nội dung DRAM. Generator của mô hình tạo chuỗi ngẫu nhiên có stride, REUSE\_B, WAIT\_PREV, phụ thuộc A lấy từ C của job trước, POST\_EN và RELU\_EN. Nội dung DRAM kỳ vọng là kết quả chạy tuần tự, còn RTL chạy ba engine chồng nhau. Hai bản nội dung khớp từng byte thì việc chồng pha không làm đổi kết quả.
+Ở cấp top, mô hình lập lịch thực hiện lần lượt các descriptor trong chuỗi. Với mỗi descriptor, mô hình đọc A, B và BIAS từ DRAM, gọi golden model rồi ghi kết quả C trở lại DRAM. Generator của mô hình tạo chuỗi ngẫu nhiên có stride, REUSE\_B, WAIT\_PREV, phụ thuộc A lấy từ C của job trước, POST\_EN và RELU\_EN. Nội dung DRAM kỳ vọng là kết quả chạy tuần tự, còn RTL chạy ba engine chồng nhau. Hai bản nội dung khớp từng byte thì việc chồng pha không làm đổi kết quả.
 
-Script sinh testcase không ghi đè dữ liệu của testcase đã có, nên dữ liệu dùng cho các kết quả trong báo cáo không bị đổi ngầm.
+Script sinh ca kiểm thử không ghi đè dữ liệu của các ca đã có. Nhờ vậy, dữ liệu dùng để tạo ra các kết quả trong báo cáo không bị thay đổi ngoài ý muốn.
 
 \section{Kế hoạch kiểm chứng và bộ testcase}
 \label{sec:vplan}

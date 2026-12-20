@@ -3,7 +3,7 @@
 
 Sau khi Systolic Array $8\times 8$ (\sig{gemm_systolic_array}) tính xong một tile $C = A \times B$, các bộ tích lũy \sig{INT32} được xả ra theo row segment, mỗi chu kỳ $P = 8$ phần tử (bus 256 bit). Giả sử ghi thẳng toàn bộ ma trận $C$ ở dạng \sig{INT32} về DRAM (\sig{i_post_en = 0}) với tile tối đa $M = N = K = 32$. Kênh ghi DMA khi đó phải phát 1024 beat, tức ít nhất 1024 chu kỳ. Con số này gần gấp đôi 535 chu kỳ tính của Systolic Array.
 
-Khối \sig{gemm_vpu} (instance \sig{u_vpu}) nằm trên đường drain giữa \sig{u_array} và cổng ghi buffer C của SPM. Khi \sig{i_post_en = 1}, VPU làm năm bước trên từng row segment: cộng bias, nhân $M_0$, dịch phải làm tròn về $+\infty$, ReLU (tùy chọn) và clamp về \sig{INT8}. Kết quả 8 bit làm số beat ghi ra DRAM giảm 4 lần (256 beat cho $32\times 32$). Khi \sig{i_post_en = 0}, VPU chạy bypass qua cùng pipeline và ghi \sig{INT32} vào buffer C.
+Khối \sig{gemm_vpu} (instance \sig{u_vpu}) nằm trên đường drain giữa \sig{u_array} và cổng ghi buffer C của SPM. Khi \sig{i_post_en = 1}, VPU làm năm bước trên từng row segment: cộng bias, nhân $M_0$, dịch phải làm tròn về $+\infty$, ReLU (tùy chọn) và clamp về \sig{INT8}. Với kết quả 8 bit, số beat ghi ra DRAM chỉ còn 1/4 (256 beat cho $32\times 32$). Khi \sig{i_post_en = 0}, VPU chạy bypass qua cùng pipeline và ghi \sig{INT32} vào buffer C.
 
 \sig{gemm_vpu} là pipeline thẳng 8 lane, có ba đặc điểm:
 \begin{itemize}
@@ -201,7 +201,7 @@ Mỗi \sig{gemm_vpu_lane} (Hình~\ref{fig:vpu_lane}) xử lý một cột của 
 \label{fig:vpu_lane}
 \end{figure}
 
-Mux gán \sig{acc2} và \sig{prod3} được viết để chặn X (Đoạn mã~\ref{lst:vpu_lane_xguard}):
+Các mux chọn giá trị cho \sig{acc2} và \sig{prod3} ngăn giá trị chưa xác định (X) lan sang đường bypass (Đoạn mã~\ref{lst:vpu_lane_xguard}):
 
 \begin{lstlisting}[caption={Pipeline V1 tới V3 và mux X-isolation trong \sig{gemm_vpu_lane}},label={lst:vpu_lane_xguard}]
 always_ff @(posedge clk) begin
@@ -212,7 +212,7 @@ end
 assign o_y = i_post_en ? {{24{y8[7]}}, y8} : prod3[31:0];
 \end{lstlisting}
 
-Job bypass (\sig{i_post_en = 0}) thường không nạp buffer BIAS, nên \sig{i_bias_rd_data} có thể là rác hoặc \sig{X} trong mô phỏng 4 trạng thái. Với cách viết \sig{c1 + (i_post_en ? i_bias : 0)}, simulator có thể vẫn đẩy \sig{X} qua bộ cộng. Khi gán thẳng \sig{acc2 <= c1} và \sig{prod3 <= acc2_ext}, đường bypass không đi qua \sig{i_bias} và bộ nhân (X-isolation). Ở chế độ hậu xử lý, tầng V3 nhân có dấu $32\times 32 \rightarrow 64$ bit trong 1 chu kỳ; $|prod3| \le 2^{62}$ nên không tràn.
+Job bypass (\sig{i_post_en = 0}) thường không nạp buffer BIAS, nên \sig{i_bias_rd_data} có thể chứa dữ liệu không hợp lệ hoặc \sig{X} trong mô phỏng 4 trạng thái. Với cách viết \sig{c1 + (i_post_en ? i_bias : 0)}, trình mô phỏng vẫn có thể truyền \sig{X} qua bộ cộng. Khi gán thẳng \sig{acc2 <= c1} và \sig{prod3 <= acc2_ext}, đường bypass không phụ thuộc vào giá trị của \sig{i_bias} hay kết quả của bộ nhân (X-isolation). Ở chế độ hậu xử lý, tầng V3 nhân có dấu $32\times 32 \rightarrow 64$ bit trong 1 chu kỳ; $|prod3| \le 2^{62}$ nên không tràn.
 
 \subsubsection[Toán học requantization hai bước]{Toán học requantization hai bước (\sig{gemm_vpu_requant})}
 
