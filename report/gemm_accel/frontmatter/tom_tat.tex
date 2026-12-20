@@ -1,5 +1,4 @@
 \chapter*{Tóm tắt}
-\addcontentsline{toc}{chapter}{Tóm tắt}
 
 Phép nhân ma trận tổng quát (General Matrix Multiplication - GEMM) trên số nguyên có dấu 8 bit (INT8) chiếm phần lớn khối lượng tính toán khi suy luận neural network trên hệ thống nhúng, trong khi lõi RISC-V nhỏ chỉ thực hiện các phép nhân cộng này tuần tự. Đề tài thiết kế bộ tăng tốc \sig{gemm_accel} làm thiết bị ngoại vi của SoC Chipyard: CPU cấu hình qua giao diện AXI4-Lite Slave, còn bộ tăng tốc đọc và ghi dữ liệu ma trận trực tiếp với DRAM qua giao diện AXI4-Full Master. Bộ tăng tốc gồm Register File, Main FSM điều phối chuỗi job descriptor, DMA Engine, Scratchpad Memory hai bank ping-pong, Systolic Array $8 \times 8$ output-stationary và VPU làm cộng bias, requantization, ReLU về INT8.
 
