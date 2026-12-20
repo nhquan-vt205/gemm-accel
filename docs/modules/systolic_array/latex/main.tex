@@ -173,7 +173,7 @@ Array gồm 4 khối: \textbf{bộ tuần tự tile} phát yêu cầu đọc và
 \begin{spectable}{|L{0.2}|L{0.18}|L{0.62}|}{Module con}{tab:4-1}{\textbf{Module} & \textbf{Instance} & \textbf{Vai trò}}
 \sig{gemm_tile_seq} & \sig{u_seq} & Chốt M, N, K; đếm tile và k; phát yêu cầu đọc A, B; sinh cờ \sig{row_vld}, \sig{first}, \sig{last}; đẩy metadata tile cho khối xả \\\hline
 
-\sig{gemm_skew} & \sig{u_skew} & Trễ cờ điều khiển 1 chu kỳ cho khớp độ trễ SRAM; làm lệch A (cùng cờ) và B \\\hline
+\sig{gemm_skew} & \sig{u_skew} & Chốt dữ liệu SRAM và cờ điều khiển vào tầng đầu vào; trễ cờ thêm 1 chu kỳ cho khớp; làm lệch A (cùng cờ) và B \\\hline
 
 \sig{gemm_pe_grid} & \sig{u_grid} & 8×8 instance \sig{gemm_pe} nối thành lưới \\\hline
 
@@ -193,7 +193,7 @@ Lịch dưới đây là quy định, RTL phải khớp từng chu kỳ. Nguồn
 
 \begin{itemize}
 \item \textbf{Chiều dữ liệu}: A chảy theo hàng sang đông, B chảy theo cột xuống nam, mỗi hop một chu kỳ. PE(r, c) nhận A từ PE(r, c−1) và B từ PE(r−1, c)
-\item \textbf{Làm lệch}: \sig{gemm_skew} cho lane A hàng r đi qua đúng r thanh ghi và lane B cột c đi qua đúng c thanh ghi. Với P = 8 là 0 + 1 + … + 7 = 28 tầng mỗi phía: mỗi tầng A mang 11 bit (8 bit dữ liệu + 3 bit cờ \sig{vld}, \sig{first}, \sig{last}), mỗi tầng B mang 8 bit. Hệ quả: phần tử k của tile n tới PE(r, c) ở chu kỳ $S_n + 1 + k + r + c$
+\item \textbf{Làm lệch}: \sig{gemm_skew} chốt cả vector A, B vào một tầng thanh ghi đầu vào, rồi cho lane A hàng r đi qua thêm đúng r thanh ghi và lane B cột c đi qua thêm đúng c thanh ghi. Với P = 8 là 0 + 1 + … + 7 = 28 tầng mỗi phía: mỗi tầng A mang 11 bit (8 bit dữ liệu + 3 bit cờ \sig{vld}, \sig{first}, \sig{last}), mỗi tầng B mang 8 bit. Hệ quả: phần tử k của tile n tới PE(r, c) ở chu kỳ $S_n + 2 + k + r + c$
 \item \textbf{Thứ tự tile và khe}: $t_j$ trong, $t_i$ ngoài; $i_0 = 8 t_i$, $j_0 = 8 t_j$. Mỗi tile chiếm $I = \max(K, 8)$ khe liên tiếp, \sig{cnt} = 0 … I−1. Khe \sig{cnt} < K phát đọc k = \sig{cnt} với \sig{first} = (\sig{cnt} == 0), \sig{last} = (\sig{cnt} == K−1), \sig{row_vld[r]} = ($i_0 + r$ < M); khe K ≤ \sig{cnt} < I là bọt (\sig{o_rd_en} = 0)
 \item \textbf{MAC}: một chu kỳ mỗi bước. \sig{i_first} nạp tích mới (\sig{acc} ← a·b); các bước sau \sig{acc} ← \sig{acc} + a·b; chỉ cập nhật khi \sig{i_vld} = 1. \sig{i_last} chốt \sig{res} ← tổng cuối
 \item \textbf{Xả}: \sig{trig[r]} = \sig{i_east_vld[r]} ∧ \sig{i_east_last[r]} là one-hot, tối đa một hàng mỗi chu kỳ. Khối xả giữ FIFO metadata sâu 2 (\sig{i0}, \sig{j0}, \sig{mask}, \sig{rows}, \sig{last_tile}), chọn hàng bằng mux 8:1 one-hot trên 8×32 bit và đẩy một đoạn hàng 256 bit mỗi chu kỳ
@@ -331,30 +331,31 @@ end
 \sig{rst_n} & 1 & Input & Reset tích cực mức thấp; được kích hoạt bất đồng bộ.\newline Cạnh nhả reset được đồng bộ với clock tại top trước khi đưa tới các module. \\\hline
 \sig{i_clr} & 1 & Input & Xóa đồng bộ các trạng thái điều khiển tại cạnh lên.\newline Được nối với tín hiệu soft clear của module cha. \\\hline
 
-\sig{i_rd_en} & 1 & Input & Enable đọc do bộ tuần tự phát.\newline Cùng chu kỳ với yêu cầu SRAM; dùng để căn cờ hợp lệ với dữ liệu về ở chu kỳ sau. \\\hline
+\sig{i_rd_en} & 1 & Input & Enable đọc do bộ tuần tự phát.\newline Cùng chu kỳ với yêu cầu SRAM; dùng để căn cờ hợp lệ với dữ liệu sau tầng đầu vào. \\\hline
 \sig{i_row_vld} & 8 & Input & Mặt nạ hàng hợp lệ do bộ tuần tự phát cùng yêu cầu đọc.\newline Bit r = 0 chặn phép tích lũy của hàng PE tương ứng. \\\hline
 \sig{i_first} & 1 & Input & Cờ đầu tile do bộ tuần tự phát cùng yêu cầu đọc.\newline Được căn trễ với dữ liệu A trước khi đưa vào PE. \\\hline
 \sig{i_last} & 1 & Input & Cờ cuối tile do bộ tuần tự phát cùng yêu cầu đọc.\newline Được căn trễ với dữ liệu A trước khi đưa vào PE. \\\hline
 
-\sig{i_a_data} & 64 & Input & Vector A gồm 8 byte từ SRAM, hợp lệ một chu kỳ sau yêu cầu đọc.\newline Lane r được làm trễ thêm r chu kỳ trước khi vào hàng PE r. \\\hline
-\sig{i_b_data} & 64 & Input & Vector B gồm 8 byte từ SRAM, hợp lệ một chu kỳ sau yêu cầu đọc.\newline Lane c được làm trễ thêm c chu kỳ trước khi vào cột PE c. \\\hline
+\sig{i_a_data} & 64 & Input & Vector A gồm 8 byte từ SRAM, hợp lệ một chu kỳ sau yêu cầu đọc.\newline Được chốt vào tầng đầu vào, rồi lane r trễ thêm r chu kỳ trước khi vào hàng PE r. \\\hline
+\sig{i_b_data} & 64 & Input & Vector B gồm 8 byte từ SRAM, hợp lệ một chu kỳ sau yêu cầu đọc.\newline Được chốt vào tầng đầu vào, rồi lane c trễ thêm c chu kỳ trước khi vào cột PE c. \\\hline
 
-\sig{o_west_a} & 64 & Output & Vector A đã căn chỉnh.\newline Lane r cấp dữ liệu cho PE(r, 0), trễ thêm r chu kỳ so với dữ liệu SRAM. \\\hline
+\sig{o_west_a} & 64 & Output & Vector A đã căn chỉnh.\newline Lane r cấp dữ liệu cho PE(r, 0), trễ 1 + r chu kỳ so với dữ liệu SRAM. \\\hline
 
 \sig{o_west_vld} & 8 & Output & Cờ hợp lệ đã căn chỉnh cho các hàng PE.\newline Bit r đi cùng lane A của PE(r, 0). \\\hline
 \sig{o_west_first} & 8 & Output & Cờ đầu tile đã căn chỉnh.\newline Bit r đi cùng lane A của PE(r, 0). \\\hline
 \sig{o_west_last} & 8 & Output & Cờ cuối tile đã căn chỉnh.\newline Bit r đi cùng lane A của PE(r, 0). \\\hline
 
-\sig{o_north_b} & 64 & Output & Vector B đã căn chỉnh.\newline Lane c cấp dữ liệu cho PE(0, c), trễ thêm c chu kỳ so với dữ liệu SRAM. \\\hline
+\sig{o_north_b} & 64 & Output & Vector B đã căn chỉnh.\newline Lane c cấp dữ liệu cho PE(0, c), trễ 1 + c chu kỳ so với dữ liệu SRAM. \\\hline
 
 \end{spectable}
 
 \paragraph{\sigc{gemm_skew}}\label{par:5-6}
 \begin{itemize}
-\item Tầng căn chỉnh: một thanh ghi chốt \{\sig{i_rd_en} ∧ \sig{i_row_vld[r]}, \sig{i_first}, \sig{i_last}\} cho mỗi hàng r (8 × 3 = 24 bit), cho cờ của mỗi hàng ở chu kỳ sau yêu cầu, cùng lúc với dữ liệu SRAM. Thanh ghi này reset/clear về 0
-\item Lane r của A cùng ba cờ của hàng r đi qua đúng r thanh ghi nối tiếp; lane 0 không qua thanh ghi nào. Thanh ghi cờ reset/clear về 0
-\item Lane c của B đi qua đúng c thanh ghi nối tiếp; lane 0 không qua thanh ghi nào
-\item Tổng số tầng: 28 cho A (mỗi tầng 8 + 3 = 11 bit, 308 bit) và 28 cho B (mỗi tầng 8 bit, 224 bit), cộng 24 bit tầng căn chỉnh
+\item Tầng đầu vào: \sig{a_in}, \sig{b_in} chốt \sig{i_a_data}, \sig{i_b_data} (128 bit, không reset); cùng lúc \sig{vld_in}, \sig{first_in}, \sig{last_in} chốt \{\sig{i_rd_en} ∧ \sig{i_row_vld}, \sig{i_first}, \sig{i_last}\} (10 bit, reset/clear về 0). Nhờ tầng này, không lane nào đi thẳng từ đầu ra SRAM vào bộ nhân của PE; đường SRAM → PE(0, 0) là đường dài nhất khi ghép khối nếu thiếu tầng này
+\item Tầng căn chỉnh: một thanh ghi chốt \{\sig{vld_in[r]}, \sig{first_in}, \sig{last_in}\} cho mỗi hàng r (8 × 3 = 24 bit), cho cờ của mỗi hàng ở hai chu kỳ sau yêu cầu, cùng lúc với \sig{a_in}, \sig{b_in}. Thanh ghi này reset/clear về 0
+\item Lane r của A cùng ba cờ của hàng r đi qua thêm đúng r thanh ghi nối tiếp sau tầng đầu vào; lane 0 lấy thẳng \sig{a_in}. Thanh ghi cờ reset/clear về 0
+\item Lane c của B đi qua thêm đúng c thanh ghi nối tiếp sau tầng đầu vào; lane 0 lấy thẳng \sig{b_in}
+\item Tổng số tầng: 28 cho A (mỗi tầng 8 + 3 = 11 bit, 308 bit) và 28 cho B (mỗi tầng 8 bit, 224 bit), cộng 138 bit tầng đầu vào và 24 bit tầng căn chỉnh
 \end{itemize}
 
 \subsubsection{\texorpdfstring{\sigc{gemm_pe_grid}}{gemm\_pe\_grid}}\label{sec:5.4}
@@ -438,7 +439,7 @@ Nguồn spec\_1 mô tả lưới bằng văn xuôi, không có bảng cổng. Ba
 % ===================== 6 =====================
 \subsection{Timing}\label{sec:6}
 
-Mọi sự kiện có thời điểm cố định, tính được từ M, N, K và \sig{L_VPU} = 4. Các công thức dưới đây là quy định: RTL phải khớp đúng từng chu kỳ (kiểm bằng \sig{gemm_systolic_array_model.py}; mô hình nằm ở \sig{gemm-accel/model/}, đã chạy lại với baseline ngày 12/11/2026: 330 test, 0 lỗi; (M, N, K) = (32, 32, 32) cho 534 chu kỳ COMPUTE, khớp bảng~\ref{tab:6-2}). Cột ví dụ lấy K = 4, P = 8, tile n = 0, hàng r = 0.
+Mọi sự kiện có thời điểm cố định, tính được từ M, N, K và \sig{L_VPU} = 4. Các công thức dưới đây là quy định: RTL phải khớp đúng từng chu kỳ (kiểm bằng \sig{gemm_systolic_array_model.py}; mô hình nằm ở \sig{gemm-accel/model/}, đã chạy lại sau khi thêm tầng đầu vào của \sig{gemm_skew}, ngày 20/12/2026: 330 test, 0 lỗi; (M, N, K) = (32, 32, 32) cho 535 chu kỳ COMPUTE, khớp bảng~\ref{tab:6-2}). Cột ví dụ lấy K = 4, P = 8, tile n = 0, hàng r = 0.
 
 \begin{spectable}{|L{0.34}|L{0.38}|L{0.28}|}{Thời điểm các sự kiện (chu kỳ 0 = chu kỳ có \sigc{i_pe_start})}{tab:6-1}{\textbf{Sự kiện} & \textbf{Chu kỳ} & \textbf{Ví dụ (n = 0, K = 4)}}
 Khoảng cách giữa hai tile & $I = \max(K, 8)$ & 8 \\\hline
@@ -447,50 +448,53 @@ Yêu cầu đọc k của tile n & $S_n + k$, với $S_n = 1 + n I$ & 1 … 4 \\
 
 Dữ liệu SRAM của yêu cầu đó & $S_n + k + 1$ & 2 … 5 \\\hline
 
-PE(r, c) nhận phần tử k của tile n & $S_n + 1 + k + r + c$ & PE(0, 0): 2 … 5 \\\hline
+Tầng đầu vào \sig{a_in}, \sig{b_in} chứa phần tử k & $S_n + k + 2$ & 3 … 6 \\\hline
 
-\sig{res} của PE(r, c) chứa tile n từ & $S_n + 1 + K + r + c$ & PE(0, 0): 6 \\\hline
+PE(r, c) nhận phần tử k của tile n & $S_n + 2 + k + r + c$ & PE(0, 0): 3 … 6 \\\hline
 
-\sig{trig[r]} của tile n & $S_n + K + P + r$ & 13 (r = 0) \\\hline
+\sig{res} của PE(r, c) chứa tile n từ & $S_n + 2 + K + r + c$ & PE(0, 0): 7 \\\hline
 
-\sig{o_row_valid} của hàng r, tile n & $D_n(r) = S_n + K + P + 1 + r$ & 14 (r = 0) \\\hline
+\sig{trig[r]} của tile n & $S_n + K + P + 1 + r$ & 14 (r = 0) \\\hline
 
-\sig{o_pe_done} & $D_{last} + L_{VPU} + 1 = (N_T - 1) I + K + P + r_{last} + L_{VPU} + 3$ & 26 (M = N = 8) \\\hline
+\sig{o_row_valid} của hàng r, tile n & $D_n(r) = S_n + K + P + 2 + r$ & 15 (r = 0) \\\hline
+
+\sig{o_pe_done} & $D_{last} + L_{VPU} + 1 = (N_T - 1) I + K + P + r_{last} + L_{VPU} + 4$ & 27 (M = N = 8) \\\hline
 
 \end{spectable}
 
 Trong đó $N_T = \lceil M/8\rceil\lceil N/8\rceil$ và $r_{last} = \min(8, M - (T_M-1)\cdot 8) - 1$ là \textbf{chỉ số} của hàng hợp lệ cuối của tile cuối, tức (số hàng hợp lệ của tile cuối) − 1.
 
 \begin{notebox}[Quyết định baseline — D-06]
-$r_{last}$ là chỉ số, không phải số lượng. Công thức COMPUTE của toàn hệ thống: $\text{COMPUTE\_CYCLES} = (N_T - 1)\cdot\max(K, P) + K + P + r_{last} + \text{LAT} + 3$ với LAT = \sig{L_VPU} = 4.
+$r_{last}$ là chỉ số, không phải số lượng. Công thức COMPUTE của toàn hệ thống: $\text{COMPUTE\_CYCLES} = (N_T - 1)\cdot\max(K, P) + K + P + r_{last} + \text{LAT} + 4$ với LAT = \sig{L_VPU} = 4.
 
-Kiểm chứng M = N = K = 32: $T_M = T_N = 4$, $N_T = 16$, $I = \max(32, 8) = 32$, $r_{last} = 7$, LAT = 4 → 15·32 + 32 + 8 + 7 + 4 + 3 = \textbf{534 chu kỳ} = 5,34 µs ở 100 MHz.
+Kiểm chứng M = N = K = 32: $T_M = T_N = 4$, $N_T = 16$, $I = \max(32, 8) = 32$, $r_{last} = 7$, LAT = 4 → 15·32 + 32 + 8 + 7 + 4 + 4 = \textbf{535 chu kỳ} = 5,35 µs ở 100 MHz.
 \end{notebox}
 
 \begin{figure}[H]
 \centering
-\begin{wave}{14}{-15.2}
-\sname{0}{i\_pe\_start} \pulse{0}{-0.2} \lo{1}{14}{-0.2}
-\sname{-1.3}{o\_busy} \lo{0}{1}{-1.5} \hi{1}{14}{-1.5}
-\sname{-2.6}{o\_a\_rd\_en = o\_b\_rd\_en} \lo{0}{1}{-2.8} \hi{1}{5}{-2.8} \lo{5}{14}{-2.8}
+\begin{wave}{15}{-16.5}
+\sname{0}{i\_pe\_start} \pulse{0}{-0.2} \lo{1}{15}{-0.2}
+\sname{-1.3}{o\_busy} \lo{0}{1}{-1.5} \hi{1}{15}{-1.5}
+\sname{-2.6}{o\_a\_rd\_en = o\_b\_rd\_en} \lo{0}{1}{-2.8} \hi{1}{5}{-2.8} \lo{5}{15}{-2.8}
 \sname{-3.9}{o\_a\_rd\_k = o\_b\_rd\_k} \bus{1}{2}{-3.9}{0} \bus{2}{3}{-3.9}{1} \bus{3}{4}{-3.9}{2} \bus{4}{5}{-3.9}{3}
 \sname{-5.2}{o\_a\_rd\_row / o\_b\_rd\_col} \bus{1}{5}{-5.2}{i0 = 0, j0 = 0}
-\sname{-6.5}{u\_seq.o\_first} \lo{0}{1}{-6.7} \hi{1}{2}{-6.7} \lo{2}{14}{-6.7}
-\sname{-7.8}{u\_seq.o\_last} \lo{0}{4}{-8.0} \hi{4}{5}{-8.0} \lo{5}{14}{-8.0}
+\sname{-6.5}{u\_seq.o\_first} \lo{0}{1}{-6.7} \hi{1}{2}{-6.7} \lo{2}{15}{-6.7}
+\sname{-7.8}{u\_seq.o\_last} \lo{0}{4}{-8.0} \hi{4}{5}{-8.0} \lo{5}{15}{-8.0}
 \sname{-9.1}{i\_a\_rd\_data} \bus{2}{3}{-9.1}{k=0} \bus{3}{4}{-9.1}{k=1} \bus{4}{5}{-9.1}{k=2} \bus{5}{6}{-9.1}{k=3}
-\sname{-10.4}{PE(0,0).i\_vld} \lo{0}{2}{-10.6} \hi{2}{6}{-10.6} \lo{6}{14}{-10.6}
-\sname{-11.7}{PE(0,0).i\_first} \lo{0}{2}{-11.9} \hi{2}{3}{-11.9} \lo{3}{14}{-11.9}
-\sname{-13.0}{PE(0,0).i\_last} \lo{0}{5}{-13.2} \hi{5}{6}{-13.2} \lo{6}{14}{-13.2}
-\sname{-14.3}{trig[0]} \lo{0}{13}{-14.5} \hi{13}{14}{-14.5}
+\sname{-10.4}{u\_skew.a\_in} \bus{3}{4}{-10.4}{k=0} \bus{4}{5}{-10.4}{k=1} \bus{5}{6}{-10.4}{k=2} \bus{6}{7}{-10.4}{k=3}
+\sname{-11.7}{PE(0,0).i\_vld} \lo{0}{3}{-11.9} \hi{3}{7}{-11.9} \lo{7}{15}{-11.9}
+\sname{-13.0}{PE(0,0).i\_first} \lo{0}{3}{-13.2} \hi{3}{4}{-13.2} \lo{4}{15}{-13.2}
+\sname{-14.3}{PE(0,0).i\_last} \lo{0}{6}{-14.5} \hi{6}{7}{-14.5} \lo{7}{15}{-14.5}
+\sname{-15.6}{trig[0]} \lo{0}{14}{-15.8} \hi{14}{15}{-15.8}
 \end{wave}
-\caption{Một tile, K = 4, P = 8, M = N = 8 ($S_0$ = 1, I = 8): từ \sigc{i_pe_start} (chu kỳ 0) tới hàng đầu sẵn sàng xả. Đọc k ở chu kỳ 1 … 4; dữ liệu SRAM về ở 2 … 5; PE(0, 0) nhận phần tử k ở $S_0 + 1 + k$ = 2 … 5 cùng cờ \sigc{first} (chu kỳ 2) và \sigc{last} (chu kỳ 5); \sigc{trig[0]} = $S_0 + K + P$ = 13}\label{fig:6-1}
+\caption{Một tile, K = 4, P = 8, M = N = 8 ($S_0$ = 1, I = 8): từ \sigc{i_pe_start} (chu kỳ 0) tới hàng đầu sẵn sàng xả. Đọc k ở chu kỳ 1 … 4; dữ liệu SRAM về ở 2 … 5 và vào tầng đầu vào \sigc{a_in}, \sigc{b_in} ở 3 … 6; PE(0, 0) nhận phần tử k ở $S_0 + 2 + k$ = 3 … 6 cùng cờ \sigc{first} (chu kỳ 3) và \sigc{last} (chu kỳ 6); \sigc{trig[0]} = $S_0 + K + P + 1$ = 14}\label{fig:6-1}
 \end{figure}
 
 \begin{figure}[H]
 \centering
 \begin{wave}{14}{-12.0}
 \fill[white] (0,0.7) rectangle (14,1.1);
-\foreach \t in {0,...,13}{\node[font=\tiny,text=muted] at (\t+0.5,0.9) {\the\numexpr\t+13\relax};}
+\foreach \t in {0,...,13}{\node[font=\tiny,text=muted] at (\t+0.5,0.9) {\the\numexpr\t+14\relax};}
 \sname{0.9}{\vnmono chu kỳ (tuyệt đối)}
 \sname{0}{trig[r]} \bus{0}{1}{0}{r=0} \bus{1}{2}{0}{r=1} \bus{2}{3}{0}{r=2} \bus{3}{4}{0}{r=3} \bus{4}{5}{0}{r=4} \bus{5}{6}{0}{r=5} \bus{6}{7}{0}{r=6} \bus{7}{8}{0}{r=7}
 \sname{-1.3}{o\_row\_valid} \lo{0}{1}{-1.5} \hi{1}{9}{-1.5} \lo{9}{14}{-1.5}
@@ -502,34 +506,34 @@ Kiểm chứng M = N = K = 32: $T_M = T_N = 4$, $N_T = 16$, $I = \max(32, 8) = 3
 \sname{-9.1}{o\_pe\_done} \lo{0}{13}{-9.3} \pulse{13}{-9.3}
 \sname{-10.4}{o\_busy} \hi{0}{14}{-10.6}
 \end{wave}
-\caption{Xả tile của Hình \ref{fig:6-1} (trục thời gian dịch 13 chu kỳ: ô 0 của lưới là chu kỳ tuyệt đối 13). Hàng r xả ở $D_0(r) = S_0 + K + P + 1 + r$ = 14 + r (14 … 21), một hàng mỗi chu kỳ; \sigc{o_final} ở chu kỳ 21 cùng hàng 7; VPU ghi buffer C ở chu kỳ $D$ + 4 = 18 … 25; \sigc{o_pe_done} ở 21 + 5 = 26 = 0 + 4 + 8 + 7 + 4 + 3. \sigc{o_busy} về 0 từ chu kỳ 27}\label{fig:6-2}
+\caption{Xả tile của Hình \ref{fig:6-1} (trục thời gian dịch 14 chu kỳ: ô 0 của lưới là chu kỳ tuyệt đối 14). Hàng r xả ở $D_0(r) = S_0 + K + P + 2 + r$ = 15 + r (15 … 22), một hàng mỗi chu kỳ; \sigc{o_final} ở chu kỳ 22 cùng hàng 7; VPU ghi buffer C ở chu kỳ $D$ + 4 = 19 … 26; \sigc{o_pe_done} ở 22 + 5 = 27 = 0 + 4 + 8 + 7 + 4 + 4. \sigc{o_busy} về 0 từ chu kỳ 28}\label{fig:6-2}
 \end{figure}
 
 \begin{notebox}[Vì sao I = max(K, P) là đủ]
 \begin{itemize}[leftmargin=1.2em]
 \item $I ≥ K$: mỗi tile cần K lần đọc liên tiếp trên một cổng.
-\item $I ≥ P$: \sig{res} của PE(r, 0) bị tile n+1 ghi đè ở cạnh clock cuối chu kỳ $S_n + I + K + r$, không sớm hơn chu kỳ $S_n + K + P + r$ mà khối xả đọc hàng r của tile n. Thanh ghi đọc trước khi bị ghi trong cùng cạnh clock, nên giá trị xả là của tile n.
+\item $I ≥ P$: \sig{res} của PE(r, 0) bị tile n+1 ghi đè ở cạnh clock cuối chu kỳ $S_n + I + K + 1 + r$, không sớm hơn chu kỳ $S_n + K + P + 1 + r$ mà khối xả đọc hàng r của tile n. Thanh ghi đọc trước khi bị ghi trong cùng cạnh clock, nên giá trị xả là của tile n.
 \item $I ≥ P$ cũng làm 8 đoạn hàng của một tile và của tile sau không bao giờ trùng chu kỳ, nên cổng xả chỉ cần một đoạn hàng mỗi chu kỳ và FIFO metadata chỉ cần 2 mục.
 \end{itemize}
 \end{notebox}
 
 \begin{spectable}{|L{0.38}|L{0.26}|L{0.36}|}{Số chu kỳ từ \sigc{i_pe_start} tới \sigc{o_pe_done} (P = 8, \sigc{L_VPU} = 4)}{tab:6-2}{\textbf{(M, N, K)} & \textbf{Số chu kỳ} & \textbf{Tính}}
-(32, 32, 32) & 534 & $15\cdot 32 + 32 + 8 + 7 + 4 + 3$ \\\hline
+(32, 32, 32) & 535 & $15\cdot 32 + 32 + 8 + 7 + 4 + 4$ \\\hline
 
-(20, 12, 8) & 66 & $N_T = 6$, $r_{last} = 3$: $5\cdot 8 + 8 + 8 + 3 + 4 + 3$ \\\hline
+(20, 12, 8) & 67 & $N_T = 6$, $r_{last} = 3$: $5\cdot 8 + 8 + 8 + 3 + 4 + 4$ \\\hline
 
-(8, 8, 4) (Hình \ref{fig:6-1}, \ref{fig:6-2}) & 26 & $0 + 4 + 8 + 7 + 4 + 3$ \\\hline
+(8, 8, 4) (Hình \ref{fig:6-1}, \ref{fig:6-2}) & 27 & $0 + 4 + 8 + 7 + 4 + 4$ \\\hline
 
-(2, 4, 4) & 20 & $r_{last} = 1$: $0 + 4 + 8 + 1 + 4 + 3$ \\\hline
+(2, 4, 4) & 21 & $r_{last} = 1$: $0 + 4 + 8 + 1 + 4 + 4$ \\\hline
 
-(1, 4, 4) & 19 & $r_{last} = 0$: $0 + 4 + 8 + 0 + 4 + 3$ \\\hline
+(1, 4, 4) & 20 & $r_{last} = 0$: $0 + 4 + 8 + 0 + 4 + 4$ \\\hline
 
 \end{spectable}
 
 Thông lượng: một đoạn hàng mỗi chu kỳ ở cổng xả; một tile mỗi I chu kỳ. Đỉnh tính toán: 64 MAC mỗi chu kỳ.
 
 \paragraph{Lịch kiểm chứng}\label{par:6-3}
-Testbench kiểm theo lịch tuyệt đối: đọc k của tile n ở chu kỳ $S_n + k$ với $S_n = 1 + n\cdot I$; hàng r của tile n xả ở $D_n(r) = S_n + K + P + 1 + r$; \sig{o_pe_done} ở $D_{N_T-1}(r_{last}) + 5$.
+Testbench kiểm theo lịch tuyệt đối: đọc k của tile n ở chu kỳ $S_n + k$ với $S_n = 1 + n\cdot I$; hàng r của tile n xả ở $D_n(r) = S_n + K + P + 2 + r$; \sig{o_pe_done} ở $D_{N_T-1}(r_{last}) + 5$.
 
 % ===================== 7 =====================
 \subsection{Reset và soft clear}\label{sec:7}

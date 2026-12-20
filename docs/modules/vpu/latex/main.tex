@@ -408,26 +408,26 @@ Mọi lệnh ghi xảy ra đúng \sig{LAT} = 4 chu kỳ sau đoạn hàng tươn
 \begin{notebox}[Quyết định baseline — D-06]
 $r_{last}$ là \textbf{chỉ số} của hàng hợp lệ cuối của tile cuối, tức (số hàng hợp lệ của tile cuối) − 1. Thời gian COMPUTE khi tích hợp với array:
 \[
-\begin{gathered}\text{COMPUTE\_CYCLES} = (N_T - 1)\cdot\max(K, P) + K + P + r_{last} + \text{LAT} + 3\\ N_T = \lceil M/8\rceil\lceil N/8\rceil,\qquad r_{last} = M - 8(\lceil M/8\rceil - 1) - 1\end{gathered}
+\begin{gathered}\text{COMPUTE\_CYCLES} = (N_T - 1)\cdot\max(K, P) + K + P + r_{last} + \text{LAT} + 4\\ N_T = \lceil M/8\rceil\lceil N/8\rceil,\qquad r_{last} = M - 8(\lceil M/8\rceil - 1) - 1\end{gathered}
 \]
-Kiểm chứng M = N = K = 32: $T_M = T_N = 4$, $N_T = 16$, $I = \max(32, 8) = 32$, $r_{last} = 7$, LAT = 4 → 15·32 + 32 + 8 + 7 + 4 + 3 = \textbf{534 chu kỳ} = 5,34 µs ở 100 MHz.
+Kiểm chứng M = N = K = 32: $T_M = T_N = 4$, $N_T = 16$, $I = \max(32, 8) = 32$, $r_{last} = 7$, LAT = 4 → 15·32 + 32 + 8 + 7 + 4 + 4 = \textbf{535 chu kỳ} = 5,35 µs ở 100 MHz (hằng số 4 theo D-37: array có tầng thanh ghi đầu vào ở \sig{gemm_skew}).
 
-Hiệu chỉnh so với spec\_1: bản spec\_1 của VPU định nghĩa $r_{last}$ là số hàng hợp lệ (1 … P); với định nghĩa đó công thức lệch 1 chu kỳ so với con số 534 (và so với tài liệu array). Baseline dùng định nghĩa chỉ số ở mọi tài liệu.
+Hiệu chỉnh so với spec\_1: bản spec\_1 của VPU định nghĩa $r_{last}$ là số hàng hợp lệ (1 … P); với định nghĩa đó công thức lệch 1 chu kỳ so với tài liệu array. Baseline dùng định nghĩa chỉ số ở mọi tài liệu.
 \end{notebox}
 
 \begin{spectable}{|L{0.38}|L{0.26}|L{0.36}|}{Số chu kỳ từ \sigc{pe_start} tới \sigc{pe_done} khi có VPU (P = 8, LAT = 4)}{tab:6-2}{\textbf{(M, N, K)} & \textbf{Số chu kỳ} & \textbf{Tính}}
-(32, 32, 32) & 534 & $15\cdot 32 + 32 + 8 + 7 + 4 + 3$ \\\hline
+(32, 32, 32) & 535 & $15\cdot 32 + 32 + 8 + 7 + 4 + 4$ \\\hline
 
-(20, 12, 8) & 66 & $N_T = 6$, $r_{last} = 3$: $5\cdot 8 + 8 + 8 + 3 + 4 + 3$ \\\hline
+(20, 12, 8) & 67 & $N_T = 6$, $r_{last} = 3$: $5\cdot 8 + 8 + 8 + 3 + 4 + 4$ \\\hline
 
-(8, 8, 4) & 26 & $0 + 4 + 8 + 7 + 4 + 3$ \\\hline
+(8, 8, 4) & 27 & $0 + 4 + 8 + 7 + 4 + 4$ \\\hline
 
-(2, 8, 4) (ví dụ bên dưới) & 20 & $r_{last} = 1$: $0 + 4 + 8 + 1 + 4 + 3$ \\\hline
+(2, 8, 4) (ví dụ bên dưới) & 21 & $r_{last} = 1$: $0 + 4 + 8 + 1 + 4 + 4$ \\\hline
 
 \end{spectable}
 
 \subsubsection{Ví dụ số học và đóng gói}
-Ví dụ với M = 2, N = 8, K = 4, một tile. Array xả hàng 0 ở chu kỳ 14 và hàng 1 ở chu kỳ 15 ($D_0(r) = 14 + r$); \sig{o_pe_done} ở 15 + 5 = 20. Cấu hình \sig{POST_EN} = 1, \sig{RELU_EN} = 1, $M_0$ = 1\,717\,986\,918, $sh$ = 5, $bias = (500, -300, 200, -1000, 100, 3000, -50, 25)$. Hàng 0 có $c1 = (-58, 219, 250, 7, 1000, -2000, -1, 0)$; hàng 1 có $c1 = (92, 93, -173, -14, -500, 64, 3, -3)$.
+Ví dụ với M = 2, N = 8, K = 4, một tile. Array xả hàng 0 ở chu kỳ 15 và hàng 1 ở chu kỳ 16 ($D_0(r) = 15 + r$); \sig{o_pe_done} ở 16 + 5 = 21. Cấu hình \sig{POST_EN} = 1, \sig{RELU_EN} = 1, $M_0$ = 1\,717\,986\,918, $sh$ = 5, $bias = (500, -300, 200, -1000, 100, 3000, -50, 25)$. Hàng 0 có $c1 = (-58, 219, 250, 7, 1000, -2000, -1, 0)$; hàng 1 có $c1 = (92, 93, -173, -14, -500, 64, 3, -3)$.
 
 \begin{spectable}{|L{0.08}|L{0.08}|L{0.09}|L{0.1}|L{0.25}|L{0.1}|L{0.1}|L{0.1}|}{Giá trị từng tầng của ví dụ}{tab:6-3}{\textbf{(i, j)} & \textbf{c1} & \textbf{bias} & \textbf{acc2} & \textbf{prod3} & \textbf{t = prod $\ggg$ 35} & \textbf{y} & \textbf{Y}}
 (0,0) & −58 & 500 & 442 & 759 350 217 756 & 22 & 11 & 11 \\\hline
