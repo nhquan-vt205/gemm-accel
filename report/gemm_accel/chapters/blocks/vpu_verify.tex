@@ -1,0 +1,137 @@
+\subsection{Kịch bản kiểm thử, kết quả mô phỏng và phân tích waveform}
+\label{sec:vpu_verify}
+
+\subsubsection{Kiến trúc testbench và chiến lược SVA hai lớp}
+
+Môi trường kiểm thử đơn vị tại \path{src/tb/unit/vpu/tb_gemm_vpu.sv} áp dụng chiến lược SVA hai lớp song song: lớp thứ nhất là 6 SVA nội tại nhúng bên trong \sig{gemm_vpu.sv}, và lớp thứ hai là bộ kiểm tra độc lập \sig{vpu_sva_checker.sv} chỉ kết nối với các cổng ranh giới ngoài của DUT. Bộ kiểm tra ngoài thực thi tổng cộng 13 SVA (6 quy tắc giao thức/định thời cốt lõi và 7 quy tắc giao tiếp nội bộ) cùng 7 \sig{cover property} như tổng hợp ở Bảng~\ref{tab:vpu_sva}. Để bảo đảm tương thích với trình mô phỏng Verilator 5.020 (không hỗ trợ chuỗi trễ nhiều chu kỳ trực tiếp trong \sig{property}), độ trễ 4 chu kỳ được theo dõi tương đương qua thanh ghi dịch gương \sig{vld_sr} trong \path{vpu_sva_trackers.svh} (tương ứng thanh ghi \sig{sva_vld_sr} ở nhánh RTL). Ở mức dữ liệu, \textit{scoreboard} cài đặt \textit{reference model} trực tiếp trong SystemVerilog kiểm tra khớp từng bit mọi phần tử hợp lệ đồng thời kiểm tra bảo toàn giá trị \textit{sentinel} trên các cột bị che mặt nạ hoặc vượt ngoài kích thước $(M, N)$ trong mô hình scratchpad \sig{vpu_tb_sram_bfm}.
+
+\begin{table}[htbp]
+\centering
+\caption{Danh mục SVA và \sig{cover property} trong \sig{vpu_sva_checker}}
+\label{tab:vpu_sva}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.24} L{0.10} L{0.66}@{}}
+\toprule
+\textbf{Nhóm kiểm tra SVA} & \textbf{Số lượng} & \textbf{Nội dung bất biến và điều kiện giám sát} \\
+\midrule
+Giao thức \& định thời cốt lõi & 6 SVA & Căn lề cột \sig{i_row_col[2:0] == 0}; tính liên tục của \sig{i_row_mask}; cấm kích \sig{o_bias_rd_en} khi \sig{i_post_en = 0}; giữ ổn định cấu hình tác vụ suốt thời gian pipeline có dữ liệu; khớp \sig{o_c_wr_fmt == i_post_en}; khớp độ trễ \sig{LAT = 4} chu kỳ qua thanh ghi dịch \sig{vld_sr}. \\
+\midrule
+Giao tiếp \& toàn vẹn dữ liệu & 7 SVA & Khớp \sig{o_bias_rd_en} và \sig{o_bias_rd_col} đúng chu kỳ $D$; zero-padding toàn bộ 192 bit cao \sig{o_c_wr_data[255:64]} khi xuất \sig{INT8}; trễ đồng bộ đúng 4 chu kỳ của metadata \sig{row}, \sig{col}, \sig{mask}; xóa tức thì \sig{o_c_wr_en} ngay chu kỳ sau \sig{i_soft_clr}; không xuất hiện \sig{X/Z} trên cổng ra sau reset. \\
+\midrule
+\sig{cover property} & 7 điểm & Ghi nhận đạt đủ cả bốn tổ hợp \sig{(i_post_en, i_relu_en)}, các kịch bản \sig{column mask} biên khác toàn phần (\sig{mask != 8'hFF}), chuỗi nạp liên tiếp không khoảng nghỉ (\textit{back-to-back}), và tình huống kích \sig{i_soft_clr} trùng lúc pipeline đang hoạt động. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\subsubsection{Tổng hợp kịch bản kiểm thử và functional coverage}
+
+Bộ kiểm thử của khối VPU gồm 10 \textit{directed test} (\sig{TC_VPU_001}--\sig{TC_VPU_010}) kết hợp với 3 bộ \textit{constrained-random} (\sig{random_s101}--\sig{random_s103}) do \path{model/gen/gen_vpu_tc.py} tạo ra nhằm dồn mật độ kiểm tra vào các điểm biên số học: 40\% giá trị $M_0$ lấy từ tập biên $\{-2^{31}, -2^{31}+1, -1, 0, 1, 2^{30}, 2^{31}-1, 1717986918\}$, 30\% các mức dịch biên, và 30\% tổ hợp cực trị $C, bias$ gây \textit{wrap-around} cộng tích lũy xen kẽ \textit{soft clear} và reset giữa chừng. Mỗi bộ ngẫu nhiên được mô phỏng qua 3 \sig{seed} (\sig{1, 7, 13}) tạo nên 9 lượt chạy, nâng tổng cộng toàn khối lên 19 lượt mô phỏng cùng \textit{static lint} và \textit{negative elaboration test}. Toàn bộ các hạng mục đều đạt kết quả 100\% trên Verilator 5.020 (Bảng~\ref{tab:vpu_tc_summary} và Bảng~\ref{tab:vpu_cov_summary}).
+
+\begingroup\footnotesize
+\begin{longtable}{@{}L{0.19} L{0.20} L{0.46} L{0.15}@{}}
+\caption{Tổng hợp kịch bản và kết quả kiểm thử \sig{gemm_vpu}}
+\label{tab:vpu_tc_summary} \\
+\toprule
+\textbf{Kịch bản} & \textbf{Phân hệ kiểm tra} & \textbf{Nội dung và ý đồ kiểm thử chính} & \textbf{Kết quả} \\
+\midrule
+\endfirsthead
+\caption[]{Tổng hợp kịch bản và kết quả kiểm thử \sig{gemm_vpu} (tiếp theo)} \\
+\toprule
+\textbf{Kịch bản} & \textbf{Phân hệ kiểm tra} & \textbf{Nội dung và ý đồ kiểm thử chính} & \textbf{Kết quả} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\sig{TC_VPU_001} & Reset \& Soft Clear & Reset bất đồng bộ khi pipeline đầy; kích \sig{i_soft_clr} lúc rảnh, có 1--3 phần tử, và đầy 4 tầng trùng \sig{o_c_wr_en=1} lẫn \sig{i_row_valid=1}; phục hồi. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_002} & Định thời \& Bài mẫu & Chạy bài toán mẫu $2\times 8$ (Bảng~\ref{tab:vpu_2x8_ex}) ở cả \sig{POST_EN=1} lẫn \sig{POST_EN=0}, đối chiếu từng word và đường tổ hợp bias. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_003} & Chế độ Bypass & \sig{POST_EN=0}: kiểm cực trị \sig{INT32} ($-2^{31}, 2^{31}-1, 0, -1$), đảo \sig{i_relu_en}, tiêm giá trị rác vào \sig{i_bias_rd_data}, ma trận $32\times 32$. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_004} & Cực trị tràn 32-bit & Thử $acc = M_0 = -2^{31}$ qua $sh=0..31$ (kiểm tra ra đúng $Y=+127$), \textit{wrap-around} $acc \bmod 2^{32}$, và đảo dấu khi $M_0 < 0$. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_005} & Round half-up & Kiểm toàn bộ các điểm chính xác nửa đơn vị $prod = \pm(2q+1)\cdot 2^{30+sh}$ và lân cận $prod \pm 1$ ($+0{,}5\rightarrow 1$, $-0{,}5\rightarrow 0$, $\pm 127{,}5$). & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_006} & Dịch bit \& ReLU & Quét đủ 32 mức dịch $sh = 0\dots 31$ kết hợp \sig{RELU_EN} $\in \{0,1\}$ và chuỗi điểm biên kẹp $y \in \{-130\dots -127, -2\dots 2, 126\dots 129\}$. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_007} & Column mask & Phủ đủ 8 mặt nạ hợp lệ (\sig{8'h01..8'hFF}), bốn cột đầu \sig{j0=0,8,16,24}, tiêm dữ liệu nhiễu trên lane \sig{mask=0}, ma trận $1\times 4 \dots 32\times 32$. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_008} & Thông lượng \& Nhịp xả & Phát liên tục 128 row slice không khoảng trống ($32\times 32$), xen kẽ mẫu có khoảng trống, kiểm lịch xả tới \sig{pe_done = D_last+5}. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_009} & Chuỗi tác vụ liên tiếp & Chuyển chế độ liên hoàn (\sig{1/1} $\rightarrow$ \sig{0} $\rightarrow$ \sig{1/0} $\rightarrow$ \sig{1/1}) không reset ngay chu kỳ $D_{\text{last}}+5$, xác minh không lưu dư bão hòa. & PASS (\sig{sva_err=0}) \\
+\sig{TC_VPU_010} & Stress ngẫu nhiên SV & Ngẫu nhiên hóa nội bộ bằng SystemVerilog, xen kẽ \sig{i_soft_clr}, đổi chế độ, quét mặt nạ và tham số theo \sig{+SEED}. & PASS (\sig{sva_err=0}) \\
+\sig{random_s101}--\newline \sig{random_s103} ($\times 3$) & Constrained-Random & 3 bộ vector $\times$ 3 \sig{seed} (\sig{1, 7, 13}), ép biên $M_0, sh$, \textit{wrap-around} $acc$, xen kẽ \textit{soft clear} và reset giữa tác vụ. & 9/9 PASS \\
+Lint \& Neg-Elab & Phân tích tĩnh & \texttt{verilator -{}-lint-only -Wall} (0 cảnh báo); negative elaboration test \sig{P = 4} và \sig{MUL_STAGES = 2} bị chặn đúng lúc (\sig{rc = 1}). & PASS \\
+\end{longtable}
+\endgroup
+
+\begin{table}[htbp]
+\centering
+\caption{Tổng hợp functional coverage khối VPU}
+\label{tab:vpu_cov_summary}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.42} L{0.20} L{0.38}@{}}
+\toprule
+\textbf{Hạng mục coverage} & \textbf{Mức đạt được} & \textbf{Ý nghĩa kiểm chứng} \\
+\midrule
+Số lượt ghi row slice đối soát khớp từng bit & 12.134 row slice & Bảo đảm 0 sai lệch trên cả 8 lane dữ liệu và vùng sentinel. \\
+Tổ hợp chế độ \sig{(i_post_en, i_relu_en)} & 4 / 4 tổ hợp & Bao phủ hậu xử lý có/không ReLU và chế độ bypass \sig{INT32}. \\
+Mức dịch requantization \sig{i_quant_shift} & 32 / 32 mức ($0\dots 31$) & Khẳng định đúng công thức rút gọn 34-bit ở mọi độ dịch. \\
+\sig{column mask} hợp lệ và cột khởi đầu \sig{j0} & 8 / 8 mask; 4 / 4 cột & Bảo vệ nguyên vẹn các cột thừa khi ma trận không chia hết 8. \\
+Vùng saturation và ngữ cảnh \sig{i_soft_clr} & 4 / 4 vùng; 3 / 3 ngữ cảnh & Xác nhận kẹp $+127/-128/0$ và xóa pipeline khi đầy cả 4 tầng. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\subsubsection{Phân tích waveform}
+
+Năm hình dưới đây được chụp từ cửa sổ Wave của Questa Sim 2021.2, cạnh lên clock nằm ở 5, 15, 25~ns và các mốc tiếp theo. Dữ liệu lane 0 hiện ở dạng thập phân có dấu, trừ hình biên requantization dùng thập lục phân.
+
+\Needspace{12\baselineskip}
+\paragraph{1) Pipeline 4 tầng khi \sig{POST_EN = 1} (\sig{TC_VPU_002}).}
+Hai row segment của bài toán $2 \times 8$ ở Bảng~\ref{tab:vpu_2x8_ex} đi qua VPU với \sig{i_relu_en = 1}, $M_0 = \sig{0x6666_6666}$ và $sh = 5$ (Hình~\ref{fig:vpu_wave_post}). Ở chu kỳ có row 0 ở cổng vào, \sig{o_bias_rd_en} lên ngay theo đường tổ hợp với \sig{o_bias_rd_col = 0}. Cạnh 65~ns chốt $c_1 = -58$ vào lane 0, và trong chu kỳ kế, bias 500 từ SPM về đúng lúc $c_1$ đang giữ. Cạnh 75~ns cho $acc_2 = -58 + 500 = 442$, cạnh 85~ns chốt tích $prod_3 = 442 \cdot 1717986918 = 759\,350\,217\,756$, và bộ requantization tổ hợp cho $y = 11$. Lệnh ghi C của row 0 có hiệu lực ở cạnh 105~ns, đúng 4 chu kỳ sau cổng vào, với \sig{lane_y_i8 = 0x0100191B000B000B}; row 1 theo sau một chu kỳ với \sig{0x01004D000001000F}. Cả hai khớp Bảng~\ref{tab:vpu_2x8_ex}.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/vpu_tc002_post_en.png}
+\caption{Pipeline 4 tầng, đọc BIAS và đóng gói INT8 khi \sig{POST_EN = 1} (\sig{TC_VPU_002})}
+\label{fig:vpu_wave_post}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{2) Bypass khi \sig{POST_EN = 0} (\sig{TC_VPU_002}).}
+Cùng hai row segment, lần này với \sig{i_post_en = 0} dù \sig{i_relu_en} vẫn bằng 1 (Hình~\ref{fig:vpu_wave_bypass}). \sig{o_bias_rd_en} giữ 0 vì cổng đọc chỉ bật khi \sig{i_row_valid} và \sig{i_post_en} cùng bằng 1. Giá trị $-58$ và 92 của lane 0 đi qua \sig{acc2}, \sig{prod3} và \sig{o_y} mà không đổi. Lệnh ghi C có hiệu lực ở cạnh 195 và 205~ns với \sig{o_c_wr_fmt = 0}, cũng đúng 4 chu kỳ sau cổng vào, nên độ trễ không phụ thuộc chế độ.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/vpu_tc002_bypass.png}
+\caption{Bypass INT32 và khóa đọc BIAS khi \sig{POST_EN = 0} (\sig{TC_VPU_002})}
+\label{fig:vpu_wave_bypass}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{3) Biên requantization 34 bit (\sig{TC_VPU_004}).}
+Kịch bản dùng $acc = -2^{31}$, $M_0 = -2^{31}$, $sh = 0$, trường hợp tích lớn nhất (Hình~\ref{fig:vpu_wave_d27}). Cạnh 85~ns chốt $prod_3 = \sig{0x4000_0000_0000_0000} = 2^{62}$. Giá trị trung gian \sig{u_rq.t} $= \sig{0x1_0000_0000} = 2^{32}$ cần đủ 34 bit có dấu: nếu chỉ giữ 32 bit, bit 32 bị mất và kết quả sai dấu. Với $y = 2^{31} > 127$, khối kẹp cho \sig{u_rq.o_y = 127}, thấy ở byte thấp của \sig{lane_y_i8 = 0x027F0000807F7F7F}.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/vpu_tc004_extreme_d27.png}
+\caption{Biên cực trị của requantization 34 bit (\sig{TC_VPU_004})}
+\label{fig:vpu_wave_d27}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{4) Soft clear khi pipeline đầy (\sig{TC_VPU_001}).}
+Từ 445 tới 475~ns, bốn row segment 0, 1, 2, 3 vào liên tiếp, nên ở 475~ns cả \sig{vld1}, \sig{vld2}, \sig{vld3} và \sig{o_c_wr_en} cùng bằng 1 (Hình~\ref{fig:vpu_wave_sclr}). Trong chu kỳ kế, testbench bật \sig{i_soft_clr} cùng lúc đưa thêm row 9 vào. Ở cạnh 485~ns, lệnh ghi của row 0 đang ở tầng cuối vẫn hoàn tất, còn cả bốn cờ hợp lệ về 0. Các thanh ghi \sig{row1..3} vẫn giữ số hàng cũ vì không có reset, nhưng \sig{o_c_wr_en} giữ 0 từ đó, nên không row segment dở dang nào được ghi vào buffer C.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/vpu_tc001_soft_clr.png}
+\caption{Soft clear xóa cả bốn tầng pipeline trong một chu kỳ (\sig{TC_VPU_001})}
+\label{fig:vpu_wave_sclr}
+\end{figure}
+
+\Needspace{12\baselineskip}
+\paragraph{5) Column mask ở biên ma trận $7 \times 12$ (\sig{TC_VPU_007}).}
+Ma trận rộng $N = 12$, nên khối cột thứ hai (\sig{i_row_col = 8}) chỉ có 4 cột hợp lệ và \sig{i_row_mask = 0x0F} (Hình~\ref{fig:vpu_wave_mask}). Cạnh 1665~ns lấy mẫu row 0 của khối cột này; \sig{o_bias_rd_col} đã đổi sang 8 từ trước theo đường tổ hợp. Mặt nạ đi cùng dữ liệu qua \sig{mask1}, \sig{mask2}, \sig{mask3} ở các cạnh 1665, 1675, 1685~ns, rồi ra \sig{o_c_wr_mask = 0x0F} cùng \sig{o_c_wr_col = 8}, \sig{o_c_wr_row = 0}, có hiệu lực ở cạnh 1705~ns. Bốn cột 12 … 15 không bị ghi.
+
+\begin{figure}[!htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/vpu_tc007_mask_boundary.png}
+\caption{Column mask đi cùng row segment qua bốn tầng (\sig{TC_VPU_007})}
+\label{fig:vpu_wave_mask}
+\end{figure}

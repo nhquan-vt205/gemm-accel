@@ -1,0 +1,297 @@
+\subsection{Chức năng và giao diện}
+\label{sec:sa_role}
+
+Systolic Array (\sig{gemm_systolic_array}, thực thể \sig{u_array}) làm pha tính của mỗi tile ma trận. Sau khi DMA nạp xong A ($M \times K$) và B ($K \times N$) vào SPM, Main FSM phát một xung \sig{i_pe_start}. Từ đó khối tự đọc A, B từ SPM, tính $C = A \times B$ và đẩy kết quả sang VPU theo từng row segment 8 phần tử \sig{INT32}, mỗi chu kỳ một đoạn. Khi đoạn cuối đã được VPU ghi vào buffer C, khối phát xung \sig{o_pe_done}. Kích thước hợp lệ là $1 \le M \le 32$ và $N, K \in \{4, 8, \dots, 32\}$. Main FSM đã kiểm tra kích thước trước khi phát lệnh nên khối không có đầu ra lỗi.
+
+Khối được thiết kế quanh bốn quyết định: mảng systolic thay vì mảng broadcast, kiểu dataflow output-stationary, lưới $8 \times 8$ và lịch cố định không handshake. Mục~\ref{sec:sa_dse} so từng quyết định với phương án thay thế về hiệu năng, diện tích, năng lượng và timing.
+
+Bảng~\ref{tab:sa_ports} liệt kê các cổng của khối.
+
+\begin{table}[htbp]
+\centering
+\caption{Cổng giao tiếp của \sig{gemm_systolic_array} (\sig{P = 8}, \sig{L_VPU = 4})}
+\label{tab:sa_ports}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.24} C{0.10} C{0.13} L{0.53}@{}}
+\toprule
+\textbf{Signal} & \textbf{Width} & \textbf{Direction} & \textbf{Description} \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Clock và reset}} \\
+\sig{clk}, \sig{rst_n} & 1, 1 & In & Clock; reset mức thấp, bất đồng bộ. \\
+\sig{i_soft_clr} & 1 & In & Soft clear đồng bộ: hủy lượt tính đang chạy, khối rảnh từ chu kỳ sau. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Điều khiển từ Main FSM}} \\
+\sig{i_pe_start} & 1 & In & Xung bắt đầu lượt tính; bị bỏ qua khi \sig{o_busy = 1}. \\
+\sig{i_matrix_dim} & 32 & In & \sig{[7:0]} = M, \sig{[15:8]} = N, \sig{[23:16]} = K, giữ ổn định suốt lượt tính. \\
+\sig{o_busy} & 1 & Out & Bằng 1 từ chu kỳ sau \sig{i_pe_start} tới hết chu kỳ có \sig{o_pe_done}. \\
+\sig{o_pe_done} & 1 & Out & Xung một chu kỳ: mọi kết quả đã nằm trong buffer C. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Đọc buffer A và B (SPM trả dữ liệu sau 1 chu kỳ)}} \\
+\sig{o_a_rd_en}, \sig{o_b_rd_en} & 1, 1 & Out & Yêu cầu đọc; hai tín hiệu luôn bằng nhau. \\
+\sig{o_a_rd_row}, \sig{o_a_rd_k} & 5, 5 & Out & Hàng đầu $i_0$ (bội của 8) và chỉ số $k$ của vector A. \\
+\sig{o_b_rd_k}, \sig{o_b_rd_col} & 5, 5 & Out & Chỉ số $k$ và cột đầu $j_0$ (bội của 8) của vector B. \\
+\sig{i_a_rd_data} & 64 & In & Lane $r$ = $A[i_0 + r][k]$. \\
+\sig{i_b_rd_data} & 64 & In & Lane $c$ = $B[k][j_0 + c]$. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Row segment kết quả sang VPU (không có ready)}} \\
+\sig{o_row_valid} & 1 & Out & Có một row segment; VPU phải nhận ngay trong chu kỳ này. \\
+\sig{o_row_idx}, \sig{o_row_col} & 5, 5 & Out & Hàng $i$ và cột đầu $j_0$ của row segment. \\
+\sig{o_row_data} & 256 & Out & Lane $c$ tại \sig{[32c +: 32]} = $C[i][j_0 + c]$, \sig{INT32} có dấu. \\
+\sig{o_row_mask} & 8 & Out & Bit $c$ = 1 khi $j_0 + c < N$; lane có bit 0 không được ghi. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\subsection{Kiến trúc và hoạt động}
+\label{sec:sa_arch}
+
+\subsubsection{Sơ đồ khối}
+
+Mã nguồn nằm trong \path{src/rtl/systolic_array/}. Dữ liệu đi theo một chiều từ trên xuống trong Hình~\ref{fig:sa_arch}:
+\begin{itemize}
+  \item \sig{gemm_tile_seq} (\sig{u_seq}) đếm tile và bước $k$, phát yêu cầu đọc SPM và gửi thông tin của từng tile (metadata) cho khối xả.
+  \item \sig{gemm_skew} (\sig{u_skew}) chốt dữ liệu SPM vào một tầng đầu vào, rồi làm trễ lane A thứ $r$ thêm $r$ chu kỳ và lane B thứ $c$ thêm $c$ chu kỳ để hai toán hạng gặp nhau đúng PE.
+  \item \sig{gemm_pe_grid} (\sig{u_grid}) gồm $8 \times 8$ PE; A chảy sang phải, B chảy xuống dưới, mỗi PE một chu kỳ.
+  \item \sig{gemm_drain} (\sig{u_drain}) lấy hàng PE vừa tính xong, ghép với metadata và xuất row segment sang VPU.
+  \item Logic ở module đỉnh tạo \sig{o_busy} và trễ tín hiệu ``row segment cuối'' thêm 5 chu kỳ thành \sig{o_pe_done}.
+\end{itemize}
+Giữa các module không có handshake; mọi module chạy theo nhịp do \sig{gemm_tile_seq} đặt ra.
+
+\begin{figure}[htbp]
+\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[font=\small]
+  % frame of the top module
+  \draw[red!65!black, line width=1.0pt, fill=gray!3, rounded corners=4pt] (1.8,-12.6) rectangle (13.4,0.0);
+  \node[anchor=east, font=\bfseries\footnotesize, color=red!65!black] at (13.25,-0.35) {\sig{gemm_systolic_array} (\sig{u_array})};
+
+  % external blocks
+  \node[blkc, minimum width=3.0cm, minimum height=0.9cm] (fsm) at (6.9,2.3) {\textbf{Main FSM}};
+  \node[blkd, minimum width=2.2cm, minimum height=1.6cm] (sram) at (0.3,-4.6) {\textbf{SPM}\\{\scriptsize buffer A, B}\\{\scriptsize trễ đọc 1 chu kỳ}};
+  \node[blkc, minimum width=3.0cm, minimum height=0.9cm] (vpu) at (6.9,-14.4) {\textbf{VPU} {\scriptsize \sig{gemm_vpu}}};
+
+  % submodules
+  \node[blk, minimum width=3.0cm, minimum height=1.3cm] (seq) at (6.9,-1.5) {\textbf{\sig{u_seq}}\\{\scriptsize \sig{gemm_tile_seq}}};
+  \node[blk, minimum width=3.0cm, minimum height=1.7cm] (skew) at (6.9,-4.6) {\textbf{\sig{u_skew}}\\{\scriptsize \sig{gemm_skew}}\\{\scriptsize tầng đầu vào}\\{\scriptsize + 28 + 28 tầng skew}};
+  \node[blk, minimum width=3.4cm, minimum height=1.9cm] (grid) at (6.9,-7.9) {\textbf{\sig{u_grid}}\\{\scriptsize \sig{gemm_pe_grid}}\\{\scriptsize $8 \times 8$ \sig{gemm_pe}}\\{\scriptsize INT8 $\times$ INT8 $\rightarrow$ INT32}};
+  \node[blk, minimum width=3.0cm, minimum height=1.5cm] (drain) at (6.9,-11.2) {\textbf{\sig{u_drain}}\\{\scriptsize \sig{gemm_drain}}\\{\scriptsize FIFO metadata 2 mục}};
+  \node[blkn, minimum width=2.1cm, minimum height=1.3cm] (ctl) at (3.2,-9.8) {\textbf{Logic đỉnh}\\{\scriptsize \sig{o_busy}}\\{\scriptsize \sig{done_dly[4:0]}}};
+
+  % control from / to Main FSM
+  \draw[ctl] (fsm.south) -- node[pos=0.3, right, lbl, text=red!65!black] {\sig{i_pe_start}\\\sig{i_matrix_dim}} (seq.north);
+  \draw[ctl] (ctl.west) -- (-1.2,-9.8) -- (-1.2,2.3) -- node[pos=0.5, above, lbl, text=red!65!black] {\sig{o_busy}, \sig{o_pe_done}} (fsm.west);
+
+  % read requests and read data
+  \draw[ctl] (seq.west) -- node[pos=0.45, above, lbl, text=red!65!black] {\sig{o_a_rd_*}} node[pos=0.45, below, lbl, text=red!65!black] {\sig{o_b_rd_*}} (0.3,-1.5) -- (sram.north);
+  \draw[dat] (sram.east) -- node[pos=0.55, above, lbl, text=blue!65!black] {\sig{i_a_rd_data}} node[pos=0.55, below, lbl, text=blue!65!black] {\sig{i_b_rd_data}} (skew.west);
+
+  % vertical datapath
+  \draw[ctl] ([xshift=7mm]seq.south) -- node[right, lbl, text=red!65!black] {\sig{row_vld}\\\sig{first}, \sig{last}} ([xshift=7mm]skew.north);
+  \draw[dat] ([xshift=-7mm]skew.south) -- node[left, lbl, text=blue!65!black] {\sig{west_a}\\\sig{north_b}} ([xshift=-7mm]grid.north);
+  \draw[ctl] ([xshift=7mm]skew.south) -- node[right, lbl, text=red!65!black] {\sig{west_vld}\\\sig{first}, \sig{last}} ([xshift=7mm]grid.north);
+  \draw[dat] ([xshift=-7mm]grid.south) -- node[left, lbl, text=blue!65!black] {\sig{res_bus}\\2048 bit} ([xshift=-7mm]drain.north);
+  \draw[ctl] ([xshift=7mm]grid.south) -- node[right, lbl, text=red!65!black] {\sig{east_vld}\\\sig{east_last}} ([xshift=7mm]drain.north);
+  \draw[dat] (drain.south) -- node[pos=0.6, right, lbl, text=blue!65!black] {\sig{o_row_*} (256 bit)} (vpu.north);
+
+  % metadata and final row
+  \draw[ctl] (seq.east) -- (10.6,-1.5) -- node[pos=0.45, right, lbl, text=red!65!black, align=left] {\sig{meta_push}\\\sig{i0}, \sig{j0}, \sig{mask}\\\sig{rows}, \sig{last_tile}} (10.6,-11.2) -- (drain.east);
+  \draw[ctl] (drain.west) -- node[pos=0.5, above, lbl, text=red!65!black] {\sig{final_row}} (3.2,-11.2) -- (ctl.south);
+\end{tikzpicture}
+\end{adjustbox}
+\caption{Sơ đồ khối của \sig{gemm_systolic_array} (đường đỏ: điều khiển, đường xanh: dữ liệu)}
+\label{fig:sa_arch}
+\end{figure}
+
+\subsubsection{Chia tile và lịch theo chu kỳ}
+
+Ma trận C được chia thành các tile $8 \times 8$: $T_M = \lceil M/8 \rceil$ tile theo hàng, $T_N = \lceil N/8 \rceil$ tile theo cột, tổng cộng $N_T = T_M T_N$ tile, tính lần lượt theo hàng. Mỗi tile chiếm đúng $I = \max(K, 8)$ chu kỳ ở cổng đọc: $K$ chu kỳ đầu đọc $k = 0 \dots K-1$, còn khi $K < 8$ thì các chu kỳ còn lại để trống. Lý do phải có ít nhất 8 chu kỳ được giải thích ở phần khối xả.
+
+Gọi chu kỳ có \sig{i_pe_start} là chu kỳ 0. Bảng~\ref{tab:sa_timing} cho chu kỳ array đọc SPM, chu kỳ dữ liệu tới từng PE, chu kỳ row segment ra VPU và chu kỳ có \sig{o_pe_done}. Đây là các công thức mà testbench dùng để kiểm tra RTL theo từng chu kỳ.
+
+\begin{table}[htbp]
+\centering
+\caption{Chu kỳ đọc, tính và xuất kết quả của tile $n$ (đơn vị: chu kỳ, tính từ chu kỳ có \sig{i_pe_start})}
+\label{tab:sa_timing}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.40} L{0.36} L{0.24}@{}}
+\toprule
+\textbf{Event} & \textbf{Cycle} & \textbf{Example: tile $32 \times 32 \times 32$, tile 0} \\
+\midrule
+Bắt đầu tile $n$ & $S_n = 1 + n I$ & $S_0 = 1$ \\
+Yêu cầu đọc phần tử $k$ & $S_n + k$ & 1 … 32 \\
+Tầng đầu vào chứa phần tử $k$ & $S_n + 2 + k$ & 3 … 34 \\
+PE$(r, c)$ nhận phần tử $k$ & $S_n + 2 + k + r + c$ & PE(0,0): 3 … 34 \\
+PE$(r, c)$ có kết quả của tile & $S_n + 2 + K + r + c$ & PE(0,0): 35 \\
+Row segment $r$ ở đầu ra & $D_n(r) = S_n + K + 10 + r$ & 43 … 50 \\
+\sig{o_pe_done} & $D_{last} + 5$ & $530 + 5 = 535$ (tile 15) \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Ghép các công thức lại, thời gian từ \sig{i_pe_start} tới \sig{o_pe_done} là
+\begin{equation}
+T = \underbrace{(N_T - 1)\, I + K}_{\text{đọc A, B}} \; + \; \underbrace{8 + r_{last} + L_{VPU} + 4}_{\text{đi qua lưới, xả, chờ VPU}} \quad \text{chu kỳ},
+\label{eq:sa_t}
+\end{equation}
+với $r_{last} = \min(8, M - 8(T_M - 1)) - 1$ là hàng hợp lệ cuối của tile cuối và $L_{VPU} = 4$ là độ trễ của VPU. Phần thứ hai không phụ thuộc kích thước ma trận và bằng 23 chu kỳ khi tile cuối đủ 8 hàng. Với tile $32 \times 32 \times 32$: $N_T = 16$, $I = 32$, nên $T = 15 \cdot 32 + 32 + 23 = 535$ chu kỳ.
+
+\subsubsection{Phần tử xử lý}
+
+Mỗi PE làm một phép MAC trong một chu kỳ (Đoạn mã~\ref{lst:sa_pe}). Cờ \sig{first} báo phần tử $k = 0$: PE nạp thẳng tích mới thay vì cộng vào giá trị cũ, nên giữa hai tile không cần chu kỳ xóa. Cờ \sig{last} báo phần tử $k = K-1$: tổng cuối được chốt vào \sig{res}. Nhờ có hai thanh ghi, \sig{res} giữ kết quả cho khối xả trong khi \sig{acc} đã bắt đầu tile tiếp theo. A và B được chuyển sang PE bên phải và PE bên dưới qua \sig{a_dly}, \sig{b_dly}.
+
+\begin{lstlisting}[caption={Datapath của \sig{gemm_pe.sv}},label={lst:sa_pe}]
+assign prod = $signed(i_a) * $signed(i_b);      // INT8 x INT8
+assign sum  = i_first ? prod : (acc + prod);    // INT32 accumulate
+always_comb begin
+  next_acc = i_vld ? sum : acc;
+  res_acpt = i_last & i_vld;
+end
+always_ff @(posedge clk) begin                  // data: no reset
+  acc   <= next_acc;
+  a_dly <= i_a;                                 // to PE(r, c+1)
+  b_dly <= i_b;                                 // to PE(r+1, c)
+  if (res_acpt) res <= sum;
+end
+\end{lstlisting}
+
+Tích \sig{INT8} $\times$ \sig{INT8} có dấu được mở rộng dấu lên 32 bit. Với $K \le 32$ thì $|C| \le 32 \cdot 2^{14} = 2^{19}$, nên bộ cộng 32 bit không tràn.
+
+\subsubsection{Làm lệch dữ liệu và xả kết quả}
+
+Phần tử $A[i_0 + r][k]$ phải đi qua $c$ PE theo chiều ngang, còn $B[k][j_0 + c]$ đi qua $r$ PE theo chiều dọc, để cùng tới PE$(r, c)$. Vì vậy \sig{gemm_skew} làm trễ lane A thứ $r$ thêm $r$ chu kỳ và lane B thứ $c$ thêm $c$ chu kỳ, tổng cộng $0 + 1 + \dots + 7 = 28$ tầng thanh ghi mỗi phía. Cờ \sig{vld}, \sig{first}, \sig{last} đi cùng lane A. Trước chuỗi trễ, cả 128 bit dữ liệu SPM cùng 10 bit cờ đi qua một tầng thanh ghi đầu vào, và cờ có thêm một tầng căn chỉnh 24 bit để chờ dữ liệu SPM về sau 1 chu kỳ. Tầng đầu vào làm dữ liệu tới PE, row segment ra VPU và \sig{o_pe_done} đều chậm 1 chu kỳ, nhưng cắt đường tổ hợp từ RAM của SPM, qua các mux ra của SPM, vào bộ nhân của PE$(0, 0)$.
+
+Sau khi cờ \sig{last} của tile đi qua PE$(r, 7)$, hàng $r$ đã có kết quả đầy đủ. Khối xả dùng $\textit{trig}[r] = \textit{east\_vld}[r] \wedge \textit{east\_last}[r]$ để chọn hàng này. Các hàng của một tile xong lần lượt ở các chu kỳ liên tiếp, nên mỗi chu kỳ có nhiều nhất một bit \sig{trig} bằng 1. Bộ chọn hàng vì vậy chỉ là một mux AND-OR 8:1 trên 256 bit, không cần bộ mã hóa ưu tiên. Metadata của tile nằm trong một FIFO hai mục và được lấy ra khi \sig{trig[0] = 1}, tức ở hàng đầu tiên của mỗi tile.
+
+Khoảng cách $I \ge 8$ chu kỳ giữa hai tile bảo đảm ba điều:
+\begin{itemize}
+  \item Kết quả không bị ghi đè trước khi xả: tile $n+1$ ghi đè \sig{res} của hàng $r$ ở cuối chu kỳ $S_n + I + K + 1 + r$, còn khối xả đọc hàng đó trong chu kỳ $S_n + K + 9 + r$.
+  \item Row segment của hai tile không trùng chu kỳ: hàng 0 của tile $n+1$ ra ở chu kỳ $S_n + I + K + 10 \ge S_n + K + 18$, sau hàng 7 của tile $n$. Cổng xả chỉ cần một row segment mỗi chu kỳ.
+  \item FIFO hai mục là đủ: metadata của tile $n+2$ được đẩy vào ở chu kỳ $S_n + 2I + K - 1$, sau khi metadata của tile $n$ đã được lấy ra ở chu kỳ $S_n + K + 9$.
+\end{itemize}
+
+
+Lệnh bắt đầu chỉ được nhận khi \sig{o_busy = 0}. Tín hiệu \sig{o_pe_done} là cờ ``row segment cuối'' của khối xả đi qua thanh ghi dịch 5 tầng: VPU ghi row segment cuối vào buffer C ở cuối chu kỳ $D_{last} + 4$, nên khi \sig{o_pe_done} lên ở chu kỳ $D_{last} + 5$ thì buffer C đã đủ dữ liệu.
+
+\subsection{Phân tích lựa chọn thiết kế}
+\label{sec:sa_dse}
+
+\begin{table}[htbp]
+\centering
+\caption{Đại lượng dùng để so sánh các phương án}
+\label{tab:sa_dse_crit}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.16} L{0.60} L{0.24}@{}}
+\toprule
+\textbf{Aspect} & \textbf{Metric} & \textbf{Unit} \\
+\midrule
+Hiệu năng & Thời gian tính một tile $32 \times 32 \times 32$ theo công thức~(\ref{eq:sa_t}) và tỉ lệ sử dụng PE. & chu kỳ; \% \\
+Diện tích & Số bộ nhân, số bit thanh ghi và độ rộng bus, đếm từ cấu trúc. & bộ nhân; bit \\
+Năng lượng & Lượng dữ liệu phải di chuyển: bit đọc từ SPM, bit truyền giữa các PE và số giá trị ra khỏi lưới cho mỗi phép MAC hoặc mỗi tile. & bit/MAC; giá trị \\
+Timing & Chuỗi logic dài nhất giữa hai thanh ghi và số đích mà một tín hiệu phải tới trong cùng chu kỳ (fanout). & tầng logic; đích \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Bảng~\ref{tab:sa_dse_sum} tóm tắt năm quyết định; Bảng~\ref{tab:sa_dse_crit} cho đại lượng và đơn vị dùng để so từng mặt.
+
+\begin{table}[htbp]
+\centering
+\caption{Tóm tắt các lựa chọn thiết kế của Systolic Array}
+\label{tab:sa_dse_sum}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.17} L{0.17} L{0.66}@{}}
+\toprule
+\textbf{Design choice} & \textbf{Alternative} & \textbf{Trade-off} \\
+\midrule
+Mảng systolic & Mảng broadcast (broadcast) & Mỗi tín hiệu dữ liệu chỉ tới một PE kề bên qua thanh ghi, nên đường dài nhất không phụ thuộc kích thước lưới; đổi lại thêm 694 bit thanh ghi ở tầng đầu vào và chuỗi skew, cùng một phần trễ cố định mỗi lượt tính. \\
+Output-stationary & Weight- hoặc input-stationary & Tổng riêng phần \sig{INT32} nằm yên trong PE: ít dữ liệu di chuyển hơn, VPU nhận thẳng tổng cuối; đổi lại mỗi PE cần thêm thanh ghi 32 bit giữ kết quả. \\
+Lưới $8 \times 8$ & $4 \times 4$ hoặc $16 \times 16$ & Với tile 32, tỉ lệ sử dụng PE trên 95\% và các cổng SPM, cổng xả có độ rộng vừa phải. Lưới $16 \times 16$ chỉ đạt 77\%. \\
+Lịch cố định & Handshake valid/ready & Không có tín hiệu stall phải tới hàng nghìn thanh ghi trong một chu kỳ; đổi lại SPM và VPU phải luôn sẵn sàng. \\
+Double buffer \sig{acc}/\sig{res} & Một thanh ghi tích lũy & Tính tile mới trong lúc xả tile cũ, tile 32 nhanh hơn 18\%; đổi lại thêm 2048 bit thanh ghi. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\subsubsection{Mảng systolic hay mảng broadcast}
+
+Phương án gần nhất với cùng 64 bộ MAC là mảng broadcast: phần tử $A[i_0 + r][k]$ được đưa cùng lúc tới cả 8 PE của hàng $r$, còn $B[k][j_0 + c]$ tới cả 8 PE của cột $c$. Mảng này không cần chuỗi skew và cho kết quả sớm hơn, vì dữ liệu không phải đi qua từng PE. Đổi lại, mỗi bit của A và B phải tới $P$ đích trong cùng một chu kỳ qua một dây chạy suốt hàng hoặc cột. Khi lưới lớn lên, cả fanout và độ dài dây đều tăng theo $P$, nên đường dài nhất kéo dài theo kích thước lưới.
+
+Mảng systolic chỉ cho dữ liệu đi giữa hai PE kề nhau qua thanh ghi~\cite{kung82}. Mỗi tín hiệu dữ liệu vì vậy chỉ có một đích, và chuỗi logic dài nhất nằm gọn trong một PE, gồm bộ nhân $8 \times 8$, bộ cộng 32 bit và mux \sig{first} (Đoạn mã~\ref{lst:sa_pe}). Chuỗi này không đổi khi lưới tăng từ $8 \times 8$ lên $16 \times 16$. Đây là lý do mảng systolic được dùng cho khối nhân ma trận của những bộ tăng tốc rất lớn như TPU, với 65\,536 bộ MAC 8 bit~\cite{jouppi17}. Cái giá phải trả gồm 694 bit thanh ghi ở tầng đầu vào và chuỗi skew, cùng độ trễ để dữ liệu đi qua lưới. Phần trễ này cộng với độ trễ VPU tạo thành 23 chu kỳ cố định trong công thức~(\ref{eq:sa_t}), và mỗi lượt tính chỉ chịu một lần.
+
+\subsubsection{Kiểu dataflow}
+
+Trong mảng systolic, mỗi PE có thể giữ yên một trong ba đại lượng: kết quả C (output-stationary, OS), trọng số B (weight-stationary, WS) hoặc dữ liệu vào A (input-stationary, IS)~\cite{chen16,samajdar18}. Đại lượng không được giữ yên phải chảy qua lưới. Bảng~\ref{tab:sa_dataflow} so OS với WS trên cùng lưới $8 \times 8$ và cùng tile $32 \times 32 \times 32$. IS đối xứng với WS, chỉ đổi vai trò của A và B.
+
+\begin{table}[htbp]
+\centering
+\caption{So sánh output-stationary và weight-stationary cho một tile $32 \times 32 \times 32$ (ước tính từ cấu trúc)}
+\label{tab:sa_dataflow}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.40} L{0.30} L{0.30}@{}}
+\toprule
+\textbf{Metric} & \textbf{OS (this design)} & \textbf{WS} \\
+\midrule
+Giữ yên trong PE & tổng tích lũy C, 32 bit & một phần tử B, 8 bit \\
+Truyền giữa hai PE mỗi phép MAC & A 8 bit + B 8 bit = 16 bit & A 8 bit + tổng riêng phần 32 bit = 40 bit \\
+Thanh ghi mỗi PE & 83 bit & khoảng 57 bit \\
+Giá trị \sig{INT32} ra khỏi lưới & 1024 (mỗi phần tử C một lần) & 4096 tổng riêng phần \\
+Cộng dồn ngoài lưới & không & 3072 phép cộng, cần bộ đệm $32 \times 32$ \sig{INT32} \\
+Nạp lại phần tử giữ yên & không & 16 lần nạp khối $8 \times 8$ của B \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Với WS, mỗi khối $8 \times 8$ của B chỉ đóng góp 8 trong 32 số hạng của một phần tử C. Tile $32 \times 32 \times 32$ có $4 \times 4 = 16$ khối B, nên lưới đẩy ra $16 \times 32 \times 8 = 4096$ tổng riêng phần. Các tổng này phải được cộng dồn ngoài lưới thành 1024 giá trị cuối. Con số khoảng 57 bit của PE WS gồm trọng số 8 bit, một trọng số nạp trước 8 bit để không dừng lưới khi đổi khối, A 8 bit, tổng riêng phần 32 bit và cờ hợp lệ.
+
+OS phù hợp với thiết kế này vì hai lý do. Thứ nhất, $K \le 32$ trong một tile nên cả tổng tích lũy nằm gọn trong PE, và tổng chỉ rời PE một lần khi đã đủ. Lưu lượng ra khỏi lưới vì thế giảm 4 lần, và không cần bộ cộng dồn ngoài lưới. Thứ hai, VPU cộng \textit{bias}, lượng tử hóa và ReLU trên tổng cuối, nên nhận thẳng từng row segment từ khối xả mà không phải chờ cộng dồn. Phần phải trả là 64 bit thanh ghi \sig{acc} và \sig{res} trong mỗi PE, tổng cộng 4096 bit cho cả lưới, cùng cổng xả 256 bit.
+
+\subsubsection{Kích thước lưới}
+
+Với cùng vi kiến trúc, tăng $P$ làm số MAC đỉnh tăng theo $P^2$ nhưng phần cố định trong công thức~(\ref{eq:sa_t}) cũng dài ra, và mỗi tile có ít tile hơn để chia phần cố định đó. Thay số 8 trong~(\ref{eq:sa_t}) bằng $P$ và lấy $I = \max(K, P)$, Bảng~\ref{tab:sa_size} cho kết quả với tile 32. RTL hiện chỉ hỗ trợ $P = 8$; các cột còn lại là ngoại suy từ công thức.
+
+\begin{table}[htbp]
+\centering
+\caption{Ảnh hưởng của kích thước lưới $P \times P$ với tile $32 \times 32 \times 32$}
+\label{tab:sa_size}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.40} C{0.20} C{0.20} C{0.20}@{}}
+\toprule
+\textbf{Metric} & \textbf{$P = 4$} & \textbf{$P = 8$ (this design)} & \textbf{$P = 16$} \\
+\midrule
+MAC đỉnh (MAC/chu kỳ) & 16 & 64 & 256 \\
+Thời gian tính một tile (chu kỳ) & 2063 & 535 & 167 \\
+Thông lượng thực (MAC/chu kỳ) & 15,9 & 61,2 & 196,2 \\
+Tỉ lệ sử dụng PE (\%) & 99,3 & 95,7 & 76,6 \\
+\midrule
+Bộ nhân $8 \times 8$ & 16 & 64 & 256 \\
+Thanh ghi trong lưới (bit) & 1328 & 5312 & 21\,248 \\
+Đọc SPM mỗi chu kỳ, A + B (bit) & 64 & 128 & 256 \\
+Cổng xả sang VPU (bit) & 128 & 256 & 512 \\
+Đọc SPM mỗi phép MAC (bit) & 4 & 2 & 1 \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Ở hàng cuối của bảng, mỗi phần tử đọc từ SPM được dùng lại ở $P$ PE, nên một phép MAC chỉ cần $16/P$ bit đọc từ SPM. Lưới càng lớn thì mỗi phép MAC càng đọc ít bit từ SPM. Lưới $8 \times 8$ là điểm cân bằng với tile 32. So với $4 \times 4$, lưới này nhanh gần 4 lần và vẫn giữ tỉ lệ sử dụng trên 95\%. Lưới $16 \times 16$ chỉ chia tile 32 thành 4 tile, nên 39 chu kỳ cố định chiếm gần một phần tư thời gian tính. Để đổi lấy 3,2 lần thông lượng, lưới này cần gấp 4 lần bộ nhân và thanh ghi, cổng đọc SPM và cổng xả rộng gấp đôi, và VPU có 16 làn thay vì 8. Muốn giữ tỉ lệ sử dụng cao với $P = 16$ thì tile phải lớn hơn, tức SPM cũng phải lớn hơn.
+
+\subsubsection{Lịch cố định hay handshake}
+
+Phương án phổ biến khi ghép các khối là dùng handshake valid/ready: khối nhận báo chưa sẵn sàng thì khối gửi dừng lại. Với một mảng systolic, dừng nghĩa là mọi thanh ghi dữ liệu của lưới, chuỗi skew và khối xả cùng giữ nguyên trong chu kỳ đó. Riêng lưới và \sig{gemm_skew} đã có khoảng 6000 bit thanh ghi. Tín hiệu stall vì thế phải được tính từ \sig{ready} của VPU rồi tới khoảng 6000 đích trong cùng một chu kỳ, và mỗi thanh ghi cần thêm một đầu vào cho phép. Đây chính là loại đường tỏa rộng mà mảng systolic tránh được ở đường dữ liệu.
+
+Thiết kế không dùng handshake vì handshake không mang lại thêm hiệu năng ở đây. SPM luôn trả dữ liệu sau đúng 1 chu kỳ, còn VPU nhận một row segment mỗi chu kỳ, nên không có lúc nào phải dừng. Lịch cố định còn cho phép tính trước chu kỳ của mọi lần đọc SPM, mọi row segment ra VPU và \sig{o_pe_done} bằng công thức~(\ref{eq:sa_t}), và chính công thức này được dùng để so với phần cứng ở mục~\ref{sec:sa_perf}. Điều kiện đi kèm là SPM và VPU phải giữ đúng độ trễ cố định, và Main FSM phải giao bank SPM sao cho không có xung đột.
+
+Lịch cố định cũng là lý do mỗi tile chiếm ít nhất 8 chu kỳ. Khi $K = 4$, một nửa số chu kỳ đọc bị bỏ trống. Theo công thức~(\ref{eq:sa_t}), tile $(32, 32, 4)$ mất $15 \cdot 8 + 4 + 23 = 147$ chu kỳ, trong khi nếu mỗi tile chỉ chiếm 4 chu kỳ thì chỉ cần $15 \cdot 4 + 4 + 23 = 87$ chu kỳ. Bỏ khoảng trống này cần thêm một tầng thanh ghi kết quả và một cổng xả thứ hai. Trong khi đó chỉ có $K = 4$ chịu thiệt, nên thiết kế chấp nhận khoảng trống.
+
+\subsubsection{Double buffer trong PE}
+
+Nếu PE chỉ có \sig{acc}, kết quả của tile $n$ phải được xả xong trước khi phần tử đầu của tile $n+1$ tới PE. Theo Bảng~\ref{tab:sa_timing}, hàng $r$ được xả ở chu kỳ $S_n + K + 9 + r$, còn phần tử đầu của tile sau tới PE$(r, 0)$ ở chu kỳ $S_{n+1} + 2 + r$. Do đó khoảng cách giữa hai tile phải tăng từ $\max(K, 8)$ lên $K + 8$. Với tile $32 \times 32 \times 32$, thời gian tính tăng từ 535 lên $15 \cdot 40 + 32 + 23 = 655$ chu kỳ, và tỉ lệ sử dụng PE giảm từ 95,7\% xuống 78,2\%.
+
+Thanh ghi \sig{res} tách việc tích lũy khỏi việc xả: \sig{res} giữ kết quả cho khối xả trong khi \sig{acc} đã nhận tile tiếp theo. Cái giá là 32 bit mỗi PE, 2048 bit cho cả lưới, tức gần 40\% thanh ghi của lưới. Thiết kế chấp nhận chi phí này vì nó giữ lưới bận gần như liên tục với tile 32.
+
+Để giảm phần chi phí còn lại, chỉ thanh ghi điều khiển và cờ hợp lệ có reset. Trong mỗi PE, 80 bit dữ liệu (\sig{acc}, \sig{res}, \sig{a_dly}, \sig{b_dly}) không có reset, chỉ 3 bit cờ có. Mạng reset của lưới vì thế chỉ tới 192 thanh ghi thay vì 5312. Phương án này an toàn vì mọi đường đọc dữ liệu đều đi kèm một cờ hợp lệ đã được reset.

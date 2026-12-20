@@ -1,0 +1,85 @@
+\subsection{Đánh giá hiệu năng: lý thuyết và kết quả đo}
+\label{sec:sa_perf}
+
+Tile $(M, N, K) = (32, 32, 32)$ là tile lớn nhất mà Main FSM giao cho array. Khi M, N, K của bài toán đều từ 32 trở lên, Main FSM chia bài toán thành các tile cỡ này, nên đây là trường hợp quyết định hiệu năng của cả bộ tăng tốc. Lượt tính nằm trong kịch bản đo thời gian tính, với A, B ngẫu nhiên trên toàn miền \sig{INT8}.
+
+Cột ``Theory'' tính bằng công thức~(\ref{eq:sa_t}) và mô hình GEMM tham chiếu viết bằng Python. Cột ``Measured'' lấy từ log mô phỏng RTL trên Questa Sim 2021.2. Testbench đếm chu kỳ từ chu kỳ có \sig{i_pe_start}; Verilator 5.020 cho cùng kết quả. Bảng~\ref{tab:sa_criteria} định nghĩa các tiêu chí.
+
+\begin{table}[htbp]
+\centering
+\caption{Tiêu chí so sánh}
+\label{tab:sa_criteria}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.22} L{0.56} L{0.22}@{}}
+\toprule
+\textbf{Criterion} & \textbf{Definition and measurement} & \textbf{Unit} \\
+\midrule
+Thời gian tính $T$ & Từ chu kỳ có \sig{i_pe_start} tới chu kỳ có \sig{o_pe_done}. & chu kỳ \\
+Row segment đầu tiên & Chu kỳ đầu tiên có \sig{o_row_valid = 1}. & chu kỳ \\
+Số row segment & Số chu kỳ có \sig{o_row_valid = 1} trong lượt tính. & row segment \\
+Phần tử sai & Số phần tử C ở lane có mặt nạ 1 khác kết quả của mô hình tham chiếu. & phần tử \\
+Thông lượng & Số MAC có ích $M \cdot N \cdot K$ chia cho $T$. & MAC/chu kỳ \\
+Tỉ lệ sử dụng PE & Thông lượng chia cho 64 MAC/chu kỳ của lưới $8 \times 8$. & \% \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Lý thuyết và kết quả đo của tile $(32, 32, 32)$}
+\label{tab:sa_perf}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.26} L{0.18} L{0.28} L{0.28}@{}}
+\toprule
+\textbf{Criterion} & \textbf{Unit} & \textbf{Theory} & \textbf{Measured} \\
+\midrule
+Thời gian tính $T$ & chu kỳ & $15 \cdot 32 + 32 + 23 = 535$ & 535 \\
+Row segment đầu tiên & chu kỳ & $D_0(0) = 1 + 32 + 10 = 43$ & 43 \\
+Số row segment & row segment & $16 \times 8 = 128$ & 128 \\
+Phần tử sai & phần tử & 0 / 1024 & 0 / 1024 \\
+\midrule
+Thông lượng & MAC/chu kỳ & \multicolumn{2}{l}{$32768 / 535 = 61{,}2$} \\
+Tỉ lệ sử dụng PE & \% & \multicolumn{2}{l}{$61{,}2 / 64 = 95{,}7$} \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Số đo trùng với lý thuyết ở mọi tiêu chí, và cả 1024 phần tử C đều đúng. Trong 535 chu kỳ, 512 chu kỳ đầu đọc A, B liên tục cho 16 tile, nên lưới gần như luôn bận. Phần còn lại là 23 chu kỳ cố định để dữ liệu đi qua tầng đầu vào và lưới, xả 8 hàng của tile cuối và chờ VPU. Tỉ lệ sử dụng PE vì thế đạt 95,7\%. Hình~\ref{fig:sa_wave_start} và Hình~\ref{fig:sa_wave_end} là đoạn đầu và đoạn cuối của chính lượt tính này.
+
+\Needspace{14\baselineskip}
+\paragraph{Đoạn đầu lượt tính.} \sig{i_pe_start} ở chu kỳ 0 (40 ns), và khối đọc $k = 0, 1, \dots, 31$ liên tục từ chu kỳ 1 (Hình~\ref{fig:sa_wave_start}).
+\begin{itemize}
+  \item \sig{u_skew.vld_in} lên \sig{ff} ở chu kỳ 2, cùng lúc dữ liệu SPM của lệnh đọc đầu tiên về. Dữ liệu đi qua tầng đầu vào thêm 1 chu kỳ, nên \sig{PE(0,0).i_vld} lên ở chu kỳ 3, đúng $S_0 + 2 + k$ với $k = 0$. Xung \sig{PE(0,0).i_last} ở chu kỳ 34 đánh dấu phần tử $k = 31$ của tile đầu.
+  \item Từ chu kỳ 33, \sig{o_a_rd_k} quay về 0 cho tile thứ hai mà không có chu kỳ trống, vì $I = K = 32$.
+  \item \sig{u_drain.trig} lần lượt bằng \sig{01}, \sig{02}, …, \sig{80}, và tám row segment $i = 0 \dots 7$ của tile đầu ra liền nhau ở chu kỳ 43 … 50, đúng $D_0(r) = 43 + r$.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/sa_32_start.png}
+\caption{Waveform đoạn đầu tile $(32, 32, 32)$: đọc liên tục, tầng đầu vào và tám row segment đầu ở chu kỳ 43 … 50}
+\label{fig:sa_wave_start}
+\end{figure}
+
+\Needspace{14\baselineskip}
+\paragraph{Đoạn cuối lượt tính.} Hình~\ref{fig:sa_wave_end} bắt đầu ở chu kỳ 504.
+\begin{itemize}
+  \item Lệnh đọc cuối cùng, $k = 31$ của tile 15 ($i_0 = j_0 = 24$), ở chu kỳ 512; sau đó \sig{o_a_rd_en} về 0.
+  \item Tám row segment của tile cuối, $i = 24 \dots 31$ với $j_0 = 24$, ra ở chu kỳ 523 … 530, đúng $D_{15}(r) = 481 + 32 + 10 + r$.
+  \item \sig{final_row} lên cùng row segment 31, đi qua \sig{done_dly}, và \sig{o_pe_done} lên ở chu kỳ 535. \sig{o_busy} về 0 ngay chu kỳ sau.
+\end{itemize}
+
+\begin{figure}[htbp]
+\centering
+\includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/sa_32_end.png}
+\caption{Waveform đoạn cuối tile $(32, 32, 32)$: tám row segment của tile cuối và \sig{o_pe_done} ở chu kỳ 535}
+\label{fig:sa_wave_end}
+\end{figure}
+
+
+\subsection{Kiểm chứng chức năng}
+\label{sec:sa_verify}
+
+Giá trị kỳ vọng do hai mô hình Python tính. Mô hình GEMM tham chiếu tính kết quả C, còn mô hình chu kỳ của array tính thời điểm của từng lần đọc, từng row segment và \sig{o_pe_done}. Testbench so mọi lệnh đọc, \sig{o_busy}, \sig{o_pe_done} và từng row segment với kỳ vọng ở đúng chu kỳ. Một SVA checker kiểm tra thêm các quy tắc giao diện. Bộ kiểm thử gồm 11 kịch bản có hướng và 3 kịch bản ngẫu nhiên. Các kịch bản phủ M, N không là bội của 8, K từ 4 tới 32, giá trị biên \sig{INT8}, các lượt tính liền nhau, lệnh bắt đầu đến khi khối đang bận, soft clear và reset giữa lượt tính. Sau khi thêm tầng đầu vào, cả 14 kịch bản đạt PASS trên Questa Sim 2021.2 và Verilator 5.020, với 12173 lượt kiểm tra mỗi trình mô phỏng.
