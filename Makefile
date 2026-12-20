@@ -56,7 +56,8 @@ MOD_F   := $(MOD_DIR)/$(notdir $(MOD_DIR)).f
 #?   List tùy ý: make regress SIM=verilator PATLIST=src/sim/regress/reset_sync/pat.list
 #?   Toàn bộ unit: make regress SIM=verilator LIST=unit
 #?   Smoke: make regress SIM=verilator LIST=smoke
-#?   Integration/top: make regress LIST=integ / make regress LIST=top (cần điền list; hiện rỗng)
+#?   Top: make regress LIST=top (pat + random + burst) hoặc LIST=top/pat, top/random, top/burst
+#?   Integration: make regress LIST=integ (cần điền list; hiện rỗng)
 #?
 #? make report RUN=<thư mục regression hoặc results.json>
 #?   Chỉ đọc kết quả đã lưu, không mô phỏng lại; trả lỗi nếu báo cáo có test không PASS.

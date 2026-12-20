@@ -24,3 +24,7 @@ tb_gemm_vpu unit/vpu/TC_VPU_005
 tb_gemm_systolic_array unit/systolic_array/TC_SA_001
 # Local SRAM basic flow
 tb_gemm_local_sram unit/local_sram/TC_SPM_001
+
+# Top-level: một chuỗi descriptor ngắn và một ca lỗi cấu hình
+tb_gemm_accel_top top/TC_TOP_001
+tb_gemm_accel_top top/TC_TOP_007

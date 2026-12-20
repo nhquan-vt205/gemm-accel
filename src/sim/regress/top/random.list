@@ -1,0 +1,7 @@
+# Python-generated descriptor chains (gen_accel_top_tc.py, seeds 101/202/303)
+tb_gemm_accel_top top/random_s101
+tb_gemm_accel_top top/random_s202
+tb_gemm_accel_top top/random_s303
+# One injected AXI fault per chain (seeds 404/505)
+tb_gemm_accel_top top/fault_s404
+tb_gemm_accel_top top/fault_s505
