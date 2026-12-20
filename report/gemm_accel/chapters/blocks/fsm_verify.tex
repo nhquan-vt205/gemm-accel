@@ -1,4 +1,4 @@
-\subsection{Kết quả kiểm chứng}
+\subsection{Kiểm chứng chức năng}
 
 Testbench ghi \sig{DESC_PTR} và \sig{CTRL}, đọc trạng thái và bộ đếm qua
 AXI4-Lite của Register File RTL. Từ nội dung descriptor, mô hình tham chiếu
@@ -8,25 +8,25 @@ cấp quyền, sử dụng bank, độ rộng xung và việc xóa các trạng 
 dùng DMA RTL, slave AXI tạo khoảng chờ ở kênh AR và W. Bộ kiểm tra đối chiếu
 địa chỉ từng word, số word đã truyền và giới hạn 4\,KiB của mỗi burst.
 
-Bảng~\ref{tab:fsm_tc} liệt kê 15 kịch bản có chủ đích và ba bộ chuỗi ngẫu
-nhiên. Các kịch bản \sig{TC_FSM_009}, \sig{TC_FSM_011}, \sig{TC_FSM_012} và
+Bảng~\ref{tab:fsm_tc} liệt kê 15 testcase có hướng và ba bộ chuỗi ngẫu
+nhiên. Các testcase \sig{TC_FSM_009}, \sig{TC_FSM_011}, \sig{TC_FSM_012} và
 \sig{TC_FSM_015} cần điều khiển chính xác phản hồi DMA tại một cạnh clock
-để tái hiện trường hợp đặc biệt, nên chỉ chạy với mô hình DMA. 11 kịch bản
-còn lại và ba bộ ngẫu nhiên được chạy với cả DMA RTL. Trong các kịch bản
+để tái hiện trường hợp đặc biệt, nên chỉ chạy với mô hình DMA. 11 testcase
+còn lại và ba bộ ngẫu nhiên được chạy với cả DMA RTL. Trong các testcase
 reset mềm, testbench còn kiểm tra \sig{soft_req} được gửi khi pha cần kiểm
 tra vẫn đang hoạt động.
 
 \begingroup\footnotesize
 \begin{longtable}{@{}L{0.16} L{0.42} L{0.42}@{}}
-\caption{Kịch bản kiểm thử \sig{gemm_main_fsm}}
+\caption{Testcase kiểm thử \sig{gemm_main_fsm}}
 \label{tab:fsm_tc} \\
 \toprule
-\textbf{Kịch bản} & \textbf{Tình huống kiểm thử} & \textbf{Điều kiện đạt} \\
+\textbf{Testcase} & \textbf{Tình huống kiểm thử} & \textbf{Điều kiện đạt} \\
 \midrule
 \endfirsthead
-\caption[]{Kịch bản kiểm thử \sig{gemm_main_fsm} (tiếp theo)} \\
+\caption[]{Testcase kiểm thử \sig{gemm_main_fsm} (tiếp theo)} \\
 \toprule
-\textbf{Kịch bản} & \textbf{Tình huống kiểm thử} & \textbf{Điều kiện đạt} \\
+\textbf{Testcase} & \textbf{Tình huống kiểm thử} & \textbf{Điều kiện đạt} \\
 \midrule
 \endhead
 \bottomrule
@@ -59,9 +59,9 @@ tra vẫn đang hoạt động.
 \toprule
 Cấu hình & Số bộ dữ liệu & Seed & Số lượt đạt / tổng số lượt \\
 \midrule
-Mô hình DMA, kịch bản có chủ đích & 15 & 1--5 & 75/75 \\
-Mô hình DMA, chuỗi ngẫu nhiên & 3 & 1--3 & 9/9 \\
-DMA RTL, slave AXI mô phỏng (11 kịch bản và 3 bộ ngẫu nhiên) & 14 & 1--3 & 42/42 \\
+Mô hình DMA, testcase có hướng & 15 & 1 tới 5 & 75/75 \\
+Mô hình DMA, chuỗi ngẫu nhiên & 3 & 1 tới 3 & 9/9 \\
+DMA RTL, slave AXI mô phỏng (11 testcase và 3 bộ ngẫu nhiên) & 14 & 1 tới 3 & 42/42 \\
 \bottomrule
 \end{tabular}
 \end{footnotesize}
@@ -71,7 +71,7 @@ DMA RTL, slave AXI mô phỏng (11 kịch bản và 3 bộ ngẫu nhiên) & 14 &
 Với seed dữ liệu 11 và seed mô phỏng 7, mỗi cấu hình DMA chạy cùng
 1\,200 chuỗi gồm 4\,794 job. Trong đó 1\,083 job dùng lại B và 639 job
 dùng trực tiếp kết quả trước làm A. Chương trình kiểm tra dùng các lệnh do RTL phát ra để cập nhật mô hình bộ
-nhớ hai bank, tính kết quả GEMM bằng mô hình tham chiếu \sig{gemm_golden.py}
+nhớ hai bank, tính kết quả GEMM bằng golden model (mục~\ref{sec:golden})
 và ghi kết quả vào mô hình DRAM khi STORE hoàn tất. Nội dung DRAM khớp với
 mô hình thực hiện tuần tự ở cả 1\,200 chuỗi trong mỗi cấu hình. Phép thử
 này đánh giá thứ tự phát lệnh và việc quản lý dữ liệu giữa các job. SRAM và

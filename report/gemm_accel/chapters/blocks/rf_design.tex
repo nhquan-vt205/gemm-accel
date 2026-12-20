@@ -88,7 +88,7 @@ Phản hồi \sig{OKAY} xác nhận giao dịch AXI4-Lite đã được xử lý
 \sig{0x40} & \sig{DESC_PTR} & RW & Địa chỉ descriptor đầu tiên. Cho phép ghi từng byte khi bận và giữ giá trị qua reset mềm. \\
 \sig{0x44} & \sig{ERR_DESC_ADDR} & RO & Địa chỉ descriptor gặp lỗi do Main FSM cung cấp. \\
 \sig{0x48} & \sig{DESC_DONE_CNT} & RO & Số descriptor đã hoàn tất do Main FSM cung cấp. \\
-Khác & Dự trữ & -- & Bỏ qua lệnh ghi, đọc trả về 0. \\
+Khác & Dự trữ & - & Bỏ qua lệnh ghi, đọc trả về 0. \\
 \bottomrule
 \end{tabular}
 \endgroup
@@ -140,19 +140,19 @@ Kênh \sig{R} (\sig{s_axi_rdata[31:0]}, \sig{s_axi_rresp[1:0]}, \sig{s_axi_rvali
 \subsection{Thiết kế và nguyên lý hoạt động của các module}
 \label{sec:rf_design}
 
-Register File gồm module đỉnh \sig{gemm_register_file} và ba module con, viết bằng SystemVerilog trong thư mục \path{src/rtl/register_file/}. \sig{gemm_axil_slave} ghép địa chỉ và dữ liệu ghi, \sig{gemm_rf_regs} xử lý lệnh và trạng thái, còn \sig{gemm_rf_perf} đếm chu kỳ hoạt động. Cách phân chia này cho phép logic thanh ghi xử lý mỗi lệnh ghi tại một cạnh clock, kể cả khi địa chỉ và dữ liệu đến ở hai chu kỳ khác nhau.
+Register File gồm module đỉnh \sig{gemm_register_file} và ba module con, viết bằng SystemVerilog. \sig{gemm_axil_slave} ghép địa chỉ và dữ liệu ghi, \sig{gemm_rf_regs} xử lý lệnh và trạng thái, còn \sig{gemm_rf_perf} đếm chu kỳ hoạt động. Cách phân chia này cho phép logic thanh ghi xử lý mỗi lệnh ghi tại một cạnh clock, kể cả khi địa chỉ và dữ liệu đến ở hai chu kỳ khác nhau.
 
-\subsubsection{Module đỉnh \sig{gemm_register_file.sv}}
+\subsubsection{Module đỉnh \sig{gemm_register_file}}
 
-Module \sig{gemm_register_file} kết nối ba module con thông qua hai nhóm tín hiệu. Nhóm thứ nhất nối \sig{u_axil} với \sig{u_regs}, gồm \sig{wr_fire}, \sig{wr_addr}, \sig{wr_data}, \sig{wr_strb}, \sig{rd_addr} và \sig{rd_data}. Nhóm thứ hai nối \sig{u_regs} với \sig{u_perf}, gồm \sig{busy_flag}, \sig{perf_clr} và bốn giá trị bộ đếm. Tham số \sig{P} (mặc định bằng 8) chỉ xuất hiện trong byte thấp của hằng \sig{HW_CONFIG}. Assertion AS-10 được đặt ở module này vì nó cần cả địa chỉ đọc lẫn dữ liệu trả về trên cổng AXI.
+Module \sig{gemm_register_file} kết nối ba module con thông qua hai nhóm tín hiệu. Nhóm thứ nhất nối \sig{u_axil} với \sig{u_regs}, gồm \sig{wr_fire}, \sig{wr_addr}, \sig{wr_data}, \sig{wr_strb}, \sig{rd_addr} và \sig{rd_data}. Nhóm thứ hai nối \sig{u_regs} với \sig{u_perf}, gồm \sig{busy_flag}, \sig{perf_clr} và bốn giá trị bộ đếm. Tham số \sig{P} (mặc định bằng 8) chỉ xuất hiện trong byte thấp của hằng \sig{HW_CONFIG}. Assertion kiểm tra giải mã địa chỉ được đặt ở module này vì nó cần cả địa chỉ đọc lẫn dữ liệu trả về trên cổng AXI.
 
-\subsubsection{Xử lý giao dịch AXI4-Lite trong \sig{gemm_axil_slave.sv}}
+\subsubsection{Xử lý giao dịch AXI4-Lite trong \sig{gemm_axil_slave}}
 
 Trên giao diện AXI4-Lite, một kênh hoàn tất handshake tại cạnh lên của clock khi cả VALID và READY đều bằng 1. Hai kênh địa chỉ ghi (AW) và dữ liệu ghi (W) hoạt động độc lập, nên địa chỉ và dữ liệu của cùng một lệnh ghi có thể đến ở hai chu kỳ khác nhau.
 
 Khi kênh AW hoàn tất handshake, khối lưu địa chỉ ghi và đặt cờ \sig{aw_v}. Tương tự, khi kênh W hoàn tất handshake, khối lưu dữ liệu ghi cùng WSTRB và đặt cờ \sig{w_v}. Tín hiệu \sig{wr_fire} chỉ lên 1 khi cả hai cờ đã được đặt và không còn phản hồi ghi đang chờ. Tại cạnh lên tiếp theo, \sig{u_regs} xử lý lệnh ghi, hai cờ được xóa và \sig{s_axi_bvalid} lên 1 (Đoạn mã~\ref{lst:rf_axil}).
 
-\begin{lstlisting}[float=htbp,caption={Handshake AW/W và xung \sig{wr_fire} trong \sig{gemm_axil_slave.sv} (trích lược)},label={lst:rf_axil}]
+\begin{lstlisting}[float=htbp,caption={Handshake AW/W và xung \sig{wr_fire} trong \sig{gemm_axil_slave} (trích lược)},label={lst:rf_axil}]
 assign s_axi_awready = ~aw_v & ~s_axi_bvalid;
 assign s_axi_wready  = ~w_v  & ~s_axi_bvalid;
 assign wr_fire       = aw_v & w_v & ~s_axi_bvalid;
@@ -179,11 +179,11 @@ Trên đường đọc, khối lưu dữ liệu vào \sig{s_axi_rdata} tại c�
 
 Khi CPU gửi yêu cầu liên tục, AW và W đến cùng lúc và CPU luôn sẵn sàng nhận phản hồi, hai lần handshake AW liên tiếp cách nhau ba chu kỳ, còn hai lần handshake AR liên tiếp cách nhau hai chu kỳ. Trong điều kiện này, giao diện có thông lượng một giao dịch ghi mỗi ba chu kỳ và một giao dịch đọc mỗi hai chu kỳ. Độ trễ của từng giao dịch còn phụ thuộc vào độ lệch giữa AW và W và thời gian chờ CPU nhận phản hồi.
 
-\subsubsection{Khối giải mã và trạng thái \sig{gemm_rf_regs.sv}}
+\subsubsection{Khối giải mã và trạng thái \sig{gemm_rf_regs}}
 
 Mỗi bit \sig{WSTRB} cho phép ghi một byte tương ứng của \sig{WDATA}. Khi ghi \sig{DESC_PTR}, những byte không được chọn giữ nguyên giá trị. Hai bit lệnh của \sig{CTRL} nằm trong byte thấp nên chỉ có hiệu lực khi \sig{wr_strb[0] = 1}. Nếu CPU đặt cả hai bit, khối ưu tiên \sig{SOFT_RESET}. Đoạn mã~\ref{lst:rf_regs} trình bày điều kiện chấp nhận \sig{START} và thứ tự cập nhật trạng thái.
 
-\begin{lstlisting}[float=htbp,caption={Giải mã \sig{CTRL}, chấp nhận \sig{START} và thứ tự ưu tiên trong \sig{gemm_rf_regs.sv} (trích lược)},label={lst:rf_regs}]
+\begin{lstlisting}[float=htbp,caption={Giải mã \sig{CTRL}, chấp nhận \sig{START} và thứ tự ưu tiên trong \sig{gemm_rf_regs} (trích lược)},label={lst:rf_regs}]
 assign ctrl_wr   = wr_fire && (wr_addr == W_CTRL) && wr_strb[0];
 assign soft_cmd  = ctrl_wr && wr_data[1];
 assign start_cmd = ctrl_wr && wr_data[2] && !wr_data[1];   // SOFT_RESET wins
@@ -208,17 +208,17 @@ end
 Register File chỉ chấp nhận \sig{START} khi \sig{busy_flag = 0} và không có yêu cầu hay quá trình reset mềm nào, tức \sig{o_soft_req}, \sig{i_soft_busy} và \sig{i_soft_clr} đều bằng 0. Tại cạnh clock chấp nhận \sig{START}, giá trị \sig{DESC_PTR} được lưu vào \sig{o_cfg_desc_ptr}. Đồng thời BUSY được đặt lên 1, còn DONE, ERROR, mã lỗi cũ và bốn bộ đếm PERF được xóa. Xung \sig{o_start_pulse} được phát đến Main FSM. Các cập nhật này xuất hiện cùng chu kỳ với BVALID. Nếu CPU trì hoãn nhận B, tác vụ có thể đã kết thúc trước lần đọc \sig{STATUS} tiếp theo.
 
 \paragraph{Duy trì địa chỉ của tác vụ hiện tại.}
-CPU có thể ghi địa chỉ kế tiếp vào \sig{desc_ptr} trong khi Main FSM tiếp tục dùng \sig{o_cfg_desc_ptr}. Ngoài reset phần cứng, chỉ một lệnh \sig{START} được chấp nhận mới cập nhật địa chỉ đang dùng. Assertion AS-05 kiểm tra địa chỉ không thay đổi giữa hai chu kỳ liên tiếp có BUSY bằng 1. Chu kỳ đầu của một tác vụ không thuộc phép so sánh này vì địa chỉ vừa được cập nhật.
+CPU có thể ghi địa chỉ kế tiếp vào \sig{desc_ptr} trong khi Main FSM tiếp tục dùng \sig{o_cfg_desc_ptr}. Ngoài reset phần cứng, chỉ một lệnh \sig{START} được chấp nhận mới cập nhật địa chỉ đang dùng. Một assertion kiểm tra địa chỉ không thay đổi giữa hai chu kỳ liên tiếp có BUSY bằng 1. Chu kỳ đầu của một tác vụ không thuộc phép so sánh này vì địa chỉ vừa được cập nhật.
 
 \paragraph{Kết thúc tác vụ và reset mềm.}
-Xung \sig{i_done_pulse} xóa BUSY và đặt DONE, còn xung \sig{i_err_pulse} xóa BUSY, đặt ERROR và lưu mã lỗi. Hai xung được xử lý trong hai nhánh \sig{if} độc lập, nên thiết kế giả định Main FSM chỉ phát \sig{i_done_pulse} hoặc \sig{i_err_pulse} khi tác vụ đang chạy và không phát cả hai trong cùng một chu kỳ (AS-06). Khi giả thiết này đúng, tối đa một trong ba cờ BUSY, DONE và ERROR bằng 1 (AS-04).
+Xung \sig{i_done_pulse} xóa BUSY và đặt DONE, còn xung \sig{i_err_pulse} xóa BUSY, đặt ERROR và lưu mã lỗi. Hai xung được xử lý trong hai nhánh \sig{if} độc lập, nên thiết kế giả định Main FSM chỉ phát \sig{i_done_pulse} hoặc \sig{i_err_pulse} khi tác vụ đang chạy và không phát cả hai trong cùng một chu kỳ; một assertion kiểm tra giả thiết này. Khi giả thiết này đúng, tối đa một trong ba cờ BUSY, DONE và ERROR bằng 1, và điều này cũng được kiểm bằng assertion.
 
 Khi CPU yêu cầu reset mềm, Register File phát \sig{o_soft_req}. Nếu lệnh đọc \sig{STATUS} handshake AR khi \sig{i_soft_busy = 1}, dữ liệu trả về là \sig{0x0000_0002}, kể cả khi các cờ bên trong chưa được xóa. Tại cạnh có \sig{i_soft_clr}, khối xóa đồng bộ các cờ, mã lỗi và PERF. Thao tác xóa được ưu tiên hơn \sig{START} và các xung kết thúc tác vụ. Reset mềm giữ nguyên \sig{DESC_PTR} và \sig{o_cfg_desc_ptr}.
 
 \paragraph{Giải mã địa chỉ đọc.}
-Các địa chỉ thanh ghi trong \sig{gemm_pkg} được khai báo theo offset byte. Module dùng các bit \sig{[11:2]} của offset làm chỉ số word cho bộ giải mã. Nhánh mặc định của mạch chọn dữ liệu trả về 0 khi đọc \sig{CTRL} hoặc offset dự trữ. AS-10 và \sig{TC_RF_003} kiểm tra trường hợp này. Trong testbench, các offset được khai báo độc lập theo đặc tả thay vì dùng lại hằng địa chỉ của RTL. Nhờ vậy, testbench phát hiện được trường hợp RTL khai báo sai địa chỉ thanh ghi.
+Các địa chỉ thanh ghi trong \sig{gemm_pkg} được khai báo theo offset byte. Module dùng các bit \sig{[11:2]} của offset làm chỉ số word cho bộ giải mã. Nhánh mặc định của mạch chọn dữ liệu trả về 0 khi đọc \sig{CTRL} hoặc offset dự trữ. Assertion giải mã địa chỉ và \sig{TC_RF_003} kiểm tra trường hợp này. Trong testbench, các offset được khai báo độc lập theo đặc tả thay vì dùng lại hằng địa chỉ của RTL. Nhờ vậy, testbench phát hiện được trường hợp RTL khai báo sai địa chỉ thanh ghi.
 
-\subsubsection{Bộ đếm hiệu năng \sig{gemm_rf_perf.sv}}
+\subsubsection{Bộ đếm hiệu năng \sig{gemm_rf_perf}}
 
 Bốn bộ đếm 32 bit được xóa khi reset hệ thống, khi chấp nhận \sig{START} hoặc khi nhận \sig{i_soft_clr}. Thao tác xóa có độ ưu tiên cao hơn thao tác tăng, nên chu kỳ chấp nhận \sig{START} không được tính vào các bộ đếm PERF.
 
@@ -232,4 +232,4 @@ Reset bất đồng bộ tác động lên 237 trong số 283 bit lưu trữ c�
 
 Hai tín hiệu phản hồi \sig{s_axi_bresp} và \sig{s_axi_rresp} được gán cố định mã \sig{OKAY}. Ba tín hiệu \sig{s_axi_awready}, \sig{s_axi_wready} và \sig{s_axi_arready} chỉ phụ thuộc vào các cờ nội bộ. Các đầu ra còn lại lấy giá trị từ flip-flop. Đường từ \sig{s_axi_araddr} qua mux đọc cũng kết thúc tại flip-flop \sig{s_axi_rdata}. Vì vậy, khối không có đường tổ hợp trực tiếp từ đầu vào đến đầu ra.
 
-Các assertion được đặt tại module chứa tín hiệu mà chúng kiểm tra, gồm AS-01, AS-02 và AS-07 trong \sig{gemm_axil_slave}, AS-03 tới AS-06, AS-08 và AS-09 trong \sig{gemm_rf_regs}, AS-10 trong \sig{gemm_register_file}. Các assertion nằm trong chỉ thị biên dịch có điều kiện \sig{`ifdef SIM}, nên không được tổng hợp thành phần cứng khi không khai báo \sig{SIM}.
+Mười assertion được đặt tại module chứa tín hiệu mà chúng kiểm tra: ba assertion về handshake AXI4-Lite trong \sig{gemm_axil_slave}, sáu assertion về lệnh và trạng thái trong \sig{gemm_rf_regs}, một assertion về giải mã địa chỉ trong \sig{gemm_register_file} (Bảng~\ref{tab:rf_sva}). Các assertion nằm trong chỉ thị biên dịch có điều kiện \sig{`ifdef SIM}, nên không được tổng hợp thành phần cứng khi không khai báo \sig{SIM}.

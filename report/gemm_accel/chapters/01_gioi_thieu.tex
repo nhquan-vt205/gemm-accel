@@ -41,18 +41,18 @@ Phạm vi của đồ án dừng ở kiểm chứng bằng mô phỏng. Tổng h
 \section{Phương pháp thực hiện}
 \label{sec:phuong_phap}
 
-Công việc đi theo năm bước, Hình~\ref{fig:quy_trinh}. Mọi lựa chọn thiết kế ảnh hưởng tới nhiều khối được ghi thành một mục trong bảng quyết định D-xx, ví dụ D-36 chốt 16 beat mỗi burst và D-37 thêm tầng thanh ghi đầu vào cho Systolic Array. Khi một quyết định đổi, spec, mô hình Python, RTL và testbench của các khối liên quan được sửa cùng lúc.
+Công việc đi theo năm bước, Hình~\ref{fig:quy_trinh}. Mỗi lựa chọn thiết kế ảnh hưởng tới nhiều khối được ghi lại trong đặc tả hệ thống, ví dụ độ dài burst mặc định 16 beat hay tầng thanh ghi đầu vào của Systolic Array. Khi một lựa chọn đổi, spec, mô hình Python, RTL và testbench của các khối liên quan được sửa cùng lúc.
 
 \begin{figure}[H]
 \centering
 \begin{tikzpicture}[font=\scriptsize\sffamily, node distance=0.45cm,
   box/.style={draw, rounded corners=1pt, align=center, minimum width=2.3cm, minimum height=1.0cm, inner sep=3pt},
   arr/.style={-{Stealth[length=1.6mm]}}]
-  \node[box] (s1) {Đặc tả hệ thống\\bảng D-xx};
+  \node[box] (s1) {Đặc tả hệ thống};
   \node[box, right=of s1] (s2) {Đặc tả khối\\mô hình Python};
   \node[box, right=of s2] (s3) {RTL\\SystemVerilog};
   \node[box, right=of s3] (s4) {Testbench\\SVA};
-  \node[box, right=of s4] (s5) {Regression\\Questa, Verilator};
+  \node[box, right=of s4] (s5) {Regression\\Questa Sim, Verilator};
   \foreach \a/\b in {s1/s2,s2/s3,s3/s4,s4/s5} \draw[arr] (\a) -- (\b);
   \draw[arr, dashed] (s5.south) -- ++(0,-0.45) -| node[pos=0.25, below] {sai lệch: sửa spec hoặc RTL, ghi quyết định mới} (s1.south);
 \end{tikzpicture}
