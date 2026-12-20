@@ -1,4 +1,4 @@
-# Báo cáo Đồ án Chuyên ngành: gemm_accel
+# Báo cáo Đồ án môn học Kỹ thuật Máy tính: gemm_accel
 
 Báo cáo chung của cả project, HK261, đề tài HK261-DAGD1-580.
 Quy chuẩn: [TECHNICAL_WRITING_STYLE.md](../../TECHNICAL_WRITING_STYLE.md), [REPORT_STRUCTURE_GUIDE.md](../../REPORT_STRUCTURE_GUIDE.md).

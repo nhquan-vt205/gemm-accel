@@ -1,7 +1,7 @@
 \subsection{Đánh giá hiệu năng: lý thuyết và kết quả đo}
 \label{sec:spm_perf}
 
-Kịch bản dùng để đo là kịch bản ping-pong hai bank, cũng là kịch bản tải nặng nhất. Kịch bản lấy đúng lượng dữ liệu của tile $32 \times 32 \times 32$ dùng ở mục~\ref{sec:v_sa}. Sau phần nạp dữ liệu ban đầu, kịch bản chạy hai pha ping-pong, mỗi pha 544 chu kỳ, bằng thời gian DMA nạp A, B và \textit{bias} của một tile ($256 + 256 + 32$ word). Trong cả 1088 chu kỳ này, sáu cổng đều có lệnh: Systolic Array đọc A, B, VPU đọc BIAS và ghi C trên một bank, DMA ghi và đọc trên bank kia. Pha đầu ghi C dạng \sig{INT32}, pha sau đổi bank và ghi C dạng \sig{INT8}. Bảng~\ref{tab:spm_criteria} định nghĩa các tiêu chí, Bảng~\ref{tab:spm_perf} cho kết quả. Cột ``Theory'' tính từ độ rộng cổng và đặc tả; cột ``Measured'' lấy từ log mô phỏng RTL trên Questa Sim 2021.2, Verilator 5.020 cho cùng kết quả.
+Testcase dùng để đo là testcase ping-pong hai bank, cũng là testcase tải nặng nhất. Testcase lấy đúng lượng dữ liệu của tile $32 \times 32 \times 32$ dùng ở mục~\ref{sec:v_sa}. Sau phần nạp dữ liệu ban đầu, testcase chạy hai pha ping-pong, mỗi pha 544 chu kỳ, bằng thời gian DMA nạp A, B và \textit{bias} của một tile ($256 + 256 + 32$ word). Trong cả 1088 chu kỳ này, sáu cổng đều có lệnh: Systolic Array đọc A, B, VPU đọc BIAS và ghi C trên một bank, DMA ghi và đọc trên bank kia. Pha đầu ghi C dạng \sig{INT32}, pha sau đổi bank và ghi C dạng \sig{INT8}. Bảng~\ref{tab:spm_criteria} định nghĩa các tiêu chí, Bảng~\ref{tab:spm_perf} cho kết quả. Cột ``Theory'' tính từ độ rộng cổng và đặc tả; cột ``Measured'' lấy từ log mô phỏng RTL trên Questa Sim 2021.2, Verilator 5.020 cho cùng kết quả.
 
 \begin{table}[htbp]
 \centering
@@ -24,7 +24,7 @@ Dữ liệu sai & Số lượt so sánh lane hoặc word lệch với mô hình.
 
 \begin{table}[htbp]
 \centering
-\caption{Lý thuyết và kết quả đo trên kịch bản ping-pong hai bank}
+\caption{Lý thuyết và kết quả đo trên testcase ping-pong hai bank}
 \label{tab:spm_perf}
 \begingroup\footnotesize
 \begin{tabular}{@{}L{0.24} L{0.20} L{0.18} L{0.38}@{}}
@@ -55,11 +55,11 @@ Băng thông lý thuyết là tổng độ rộng của các cổng có lệnh: 
 \begin{figure}[htbp]
 \centering
 \includegraphics[width=\dimexpr\linewidth-0.8pt\relax,frame]{graphics/waves/spm_pingpong.png}
-\caption{Waveform kịch bản ping-pong: sáu cổng cùng đọc ghi trên hai bank khác nhau và đổi bank sau một chu kỳ nghỉ}
+\caption{Waveform testcase ping-pong: sáu cổng cùng đọc ghi trên hai bank khác nhau và đổi bank sau một chu kỳ nghỉ}
 \label{fig:spm_wave_pp}
 \end{figure}
 
 \subsection{Kiểm chứng chức năng}
 \label{sec:spm_verify}
 
-Giá trị kỳ vọng do mô hình chu kỳ Python của khối tính cho từng chu kỳ. Testbench so mọi cổng ra với kỳ vọng ở đúng chu kỳ $t + 1$ sau lệnh đọc, nên lệnh đọc nào trễ khác 1 chu kỳ cũng bị báo lỗi. Một SVA checker kiểm tra thêm các quy tắc giao diện từ bên ngoài, trong đó có quy tắc DMA không cùng chọn một sub-bank với Systolic Array hoặc VPU. Bộ kiểm thử gồm 9 kịch bản có hướng và 3 kịch bản ngẫu nhiên. Các kịch bản phủ ghi đọc từng buffer ở cả hai bank, ghi C dạng \sig{INT32} và \sig{INT8} có mặt nạ, ping-pong hai bank, DMA cố ý chọn cùng sub-bank với Systolic Array hoặc VPU, soft clear và reset giữa chừng. Cả 12 kịch bản đạt PASS trên Questa Sim 2021.2 và Verilator 5.020, với 55823 lượt kiểm tra mỗi trình mô phỏng. Mười lỗi được cài thử vào RTL, mỗi lần một lỗi, và lỗi nào cũng làm ít nhất một kịch bản FAIL.
+Giá trị kỳ vọng do mô hình chu kỳ Python của khối tính cho từng chu kỳ. Testbench so mọi cổng ra với kỳ vọng ở đúng chu kỳ $t + 1$ sau lệnh đọc, nên lệnh đọc nào trễ khác 1 chu kỳ cũng bị báo lỗi. Một SVA checker kiểm tra thêm các quy tắc giao diện từ bên ngoài, trong đó có quy tắc DMA không cùng chọn một sub-bank với Systolic Array hoặc VPU. Bộ kiểm thử gồm 9 testcase có hướng và 3 testcase ngẫu nhiên. Các testcase phủ ghi đọc từng buffer ở cả hai bank, ghi C dạng \sig{INT32} và \sig{INT8} có mặt nạ, ping-pong hai bank, DMA cố ý chọn cùng sub-bank với Systolic Array hoặc VPU, soft clear và reset giữa chừng. Cả 12 testcase đạt PASS trên Questa Sim 2021.2 và Verilator 5.020, với 55823 lượt kiểm tra mỗi trình mô phỏng. Mười lỗi được cài thử vào RTL, mỗi lần một lỗi, và lỗi nào cũng làm ít nhất một testcase FAIL.

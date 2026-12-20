@@ -44,7 +44,7 @@ Burst chưa kết thúc & 1 đọc + 1 ghi & Mỗi kênh DMA giữ tối đa m�
 \endgroup
 \end{table}
 
-Mọi hằng số dùng chung nằm trong \sig{gemm_pkg.sv}: \sig{MAX_DIM}, \sig{VPU_LATENCY}, mã lỗi, offset thanh ghi, mã đích của lệnh đọc DMA và mã định dạng của C. Systolic Array và VPU cùng lấy \sig{VPU_LATENCY} từ gói này, và cả hai kiểm tra giá trị lúc elaboration, vì Systolic Array cần biết độ trễ của VPU để phát \sig{o_pe_done} đúng chu kỳ row segment cuối cùng đã vào buffer C. Toàn bộ thiết kế chạy trên một miền clock \sig{clk}, không có clock gating hay chia clock.
+Mọi hằng số dùng chung nằm trong \sig{gemm_pkg}: \sig{MAX_DIM}, \sig{VPU_LATENCY}, mã lỗi, offset thanh ghi, mã đích của lệnh đọc DMA và mã định dạng của C. Systolic Array và VPU cùng lấy \sig{VPU_LATENCY} từ gói này, và cả hai kiểm tra giá trị lúc elaboration, vì Systolic Array cần biết độ trễ của VPU để phát \sig{o_pe_done} đúng chu kỳ row segment cuối cùng đã vào buffer C. Toàn bộ thiết kế chạy trên một miền clock \sig{clk}, không có clock gating hay chia clock.
 
 \section{Giao diện với SoC}
 \label{sec:giao_dien_soc}

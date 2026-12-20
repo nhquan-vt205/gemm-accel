@@ -1,7 +1,7 @@
 \subsection{Mô tả sơ bộ chức năng và vai trò trong SoC}
 \label{sec:dma_role}
 
-Trong kiến trúc tổng thể của bộ tăng tốc \sig{gemm_accel_top}, khối \sig{gemm_dma_engine} (thực thể \sig{u_dma}) đóng vai trò cầu nối truyền dữ liệu tốc độ cao duy nhất giao tiếp trực tiếp với bộ nhớ ngoài DRAM thông qua cổng \textit{AXI4-Full Master 32-bit}. Khi CPU RV32IMAC cấu hình địa chỉ đầu chuỗi \textit{Job Descriptor} vào thanh ghi \sig{DESC_PTR} và kích hoạt qua giao diện AXI4-Lite Slave, khối \sig{gemm_main_fsm} sẽ lần lượt đọc từng descriptor, giải mã kích thước bài toán và phát lệnh xuống khối DMA để nạp dữ liệu từ DRAM vào hệ thống \textit{Ping-Pong Scratchpad Memory} (SPM) cũng như thu hồi kết quả sau tính toán trả về bộ nhớ chính.
+Khối \sig{gemm_dma_engine} (thực thể \sig{u_dma}) là khối duy nhất của \sig{gemm_accel_top} truy cập DRAM, qua cổng AXI4-Full master 32 bit. CPU ghi địa chỉ descriptor đầu tiên vào \sig{DESC_PTR} rồi bật \sig{START} qua AXI4-Lite. Sau đó \sig{gemm_main_fsm} đọc từng descriptor, giải mã kích thước bài toán và ra lệnh cho DMA nạp A, B, bias từ DRAM vào SPM, rồi ghi C từ SPM về DRAM.
 
 Vị trí kết nối của khối DMA giữa \sig{gemm_main_fsm}, hệ thống SPM hai bank và tuyến liên kết AXI4 của SoC được minh họa trên Hình~\ref{fig:dma_soc_ctx}.
 
@@ -50,7 +50,7 @@ Vị trí kết nối của khối DMA giữa \sig{gemm_main_fsm}, hệ thống 
 \label{fig:dma_soc_ctx}
 \end{figure}
 
-Nguyên lý phân hoạch cốt lõi của khối DMA là mô hình bộ sao chép vùng nhớ hai chiều thuần túy (\textit{2D Memory Copy Engine}). Trong toàn bộ mã nguồn RTL, khối DMA hoàn toàn không lưu giữ thông tin về kích thước ma trận $M, N, K$, chế độ hậu xử lý, hệ số \textit{requantization} hay cấu trúc liên kết giữa các \textit{Job Descriptor}; khối cũng không thực hiện hoán vị byte hay biến đổi số học trên luồng dữ liệu. Mọi yêu cầu truyền nhận từ \sig{gemm_main_fsm} đều được quy về cùng một mô tả hình học thống nhất: sao chép đúng \sig{rows} hàng dữ liệu, mỗi hàng dài \sig{rwords} word 32-bit, khoảng cách địa chỉ byte giữa điểm đầu hai hàng kế tiếp trên DRAM bằng \sig{stride}, xuất phát từ địa chỉ byte cơ sở \sig{base}.
+DMA chỉ là bộ sao chép vùng nhớ hai chiều. Khối không biết $M, N, K$, chế độ hậu xử lý, hệ số requantization hay liên kết giữa các descriptor, và không đổi thứ tự byte hay tính toán gì trên dữ liệu. Mọi lệnh từ \sig{gemm_main_fsm} đều quy về bốn tham số: sao chép \sig{rows} hàng, mỗi hàng \sig{rwords} word 32 bit, hai hàng kế tiếp trên DRAM cách nhau \sig{stride} byte, bắt đầu từ địa chỉ byte \sig{base}.
 
 \begin{table}[htbp]
 \centering
@@ -71,9 +71,7 @@ Nguyên lý phân hoạch cốt lõi của khối DMA là mô hình bộ sao ch�
 \endgroup
 \end{table}
 
-Nhờ tách biệt hoàn toàn giữa ngữ nghĩa tính toán ma trận ở Main FSM và cơ chế truyền tải trên tuyến AXI4 tại DMA, toàn bộ năm pha hoạt động khác nhau trong Bảng~\ref{tab:dma_phases} được phục vụ thống nhất bởi một cặp động cơ Read và Write duy nhất. Để khai thác tối đa băng thông của chuẩn AXI4-Full 32-bit đồng thời tối giản phần cứng quản lý gói tin, giao diện ngoại vi cố định kiểu phát tăng dần \sig{INCR} (\sig{arburst = awburst = 2'b01}), độ rộng mỗi \textit{beat} bằng 4 byte (\sig{arsize = awsize = 3'b010}), mặt nạ ghi toàn bộ 4 byte \sig{wstrb = 4'b1111}, tín hiệu sẵn sàng nhận phản hồi ghi \sig{m_axi_bready = 1}, và giới hạn tại mỗi thời điểm có tối đa một \textit{burst} đọc cùng một \textit{burst} ghi đang hoạt động trên tuyến (\textit{1 outstanding burst} mỗi chiều). Vì các kênh đọc (\sig{AR}, \sig{R}) và các kênh ghi (\sig{AW}, \sig{W}, \sig{B}) hoàn toàn độc lập về mặt \textit{handshake}, hai nhánh Read và Write được thiết kế song song toàn phần (\textit{full-duplex}): DMA có thể đồng thời xuất kết quả $C$ của công việc trước từ một bank ra DRAM trong khi nạp trước ma trận $A, B$ cho công việc kế tiếp vào bank còn lại.
-
-Toàn bộ giao diện cổng vào/ra của module đỉnh \sig{gemm_dma_engine} được liệt kê chi tiết trong Bảng~\ref{tab:dma_ports}.
+Vì vậy năm pha trong Bảng~\ref{tab:dma_phases} dùng chung một kênh Read và một kênh Write. Giao diện AXI cố định burst \sig{INCR} (\sig{arburst = awburst = 2'b01}), beat 4 byte (\sig{arsize = awsize = 3'b010}), \sig{wstrb = 4'b1111}, \sig{m_axi_bready = 1}, và mỗi chiều chỉ có một burst đang chạy (1 outstanding). Kênh đọc (\sig{AR}, \sig{R}) và kênh ghi (\sig{AW}, \sig{W}, \sig{B}) có handshake riêng, nên hai nhánh chạy song song: DMA ghi C của job trước từ một bank trong khi nạp A, B của job sau vào bank kia.
 
 \begingroup\footnotesize
 \begin{longtable}{@{}L{0.27} C{0.12} C{0.10} L{0.51}@{}}
@@ -133,7 +131,7 @@ Kênh \sig{B} (\sig{bresp[1:0]}, \sig{bvalid}, \sig{bready}) & 4 bit & 2 Vào / 
 \subsection{Các kỹ thuật thiết kế và cơ chế hoạt động của từng module}
 \label{sec:dma_arch}
 
-Khối \sig{gemm_dma_engine} được tổ chức thành năm module trong thư mục \path{src/rtl/dma_engine/}: module đỉnh \sig{gemm_dma_engine.sv} đấu nối toàn bộ hai nhánh Read và Write; nhánh Read kết hợp bộ sinh địa chỉ \sig{u_agen_rd} (\sig{gemm_dma_agen.sv}) và máy trạng thái \sig{u_rd} (\sig{gemm_dma_rd.sv}); nhánh Write kết hợp \sig{u_agen_wr} (\sig{gemm_dma_agen.sv}), hàng đợi đệm \sig{u_wfifo} (\sig{gemm_dma_wfifo.sv}) và máy trạng thái \sig{u_wr} (\sig{gemm_dma_wr.sv}). Kiến trúc liên kết nội bộ của các thành phần được trình bày trên Hình~\ref{fig:dma_arch}.
+Khối \sig{gemm_dma_engine} gồm năm module: module đỉnh \sig{gemm_dma_engine} đấu nối toàn bộ hai nhánh Read và Write; nhánh Read kết hợp bộ sinh địa chỉ \sig{u_agen_rd} (\sig{gemm_dma_agen}) và máy trạng thái \sig{u_rd} (\sig{gemm_dma_rd}); nhánh Write kết hợp \sig{u_agen_wr} (\sig{gemm_dma_agen}), hàng đợi đệm \sig{u_wfifo} (\sig{gemm_dma_wfifo}) và máy trạng thái \sig{u_wr} (\sig{gemm_dma_wr}) (Hình~\ref{fig:dma_arch}).
 
 \begin{figure}[htbp]
 \centering
@@ -148,7 +146,7 @@ Khối \sig{gemm_dma_engine} được tổ chức thành năm module trong thư 
   \node[anchor=west, font=\bfseries\scriptsize, color=red!65!black] at (3.18,5.40) {READ PATH (AR / R)};
 
   \node[blkd, minimum width=2.5cm, minimum height=1.25cm] (agen_rd) at (4.55,4.42) {\sig{u_agen_rd}\\{\scriptsize Burst \& 2D Addr}};
-  \node[blkn, minimum width=4.0cm, minimum height=1.25cm] (u_rd) at (10.95,4.42) {\sig{u_rd} (\sig{gemm_dma_rd})\\{\scriptsize FSM 4 trạng thái (Zero-Buffer)}};
+  \node[blkn, minimum width=4.0cm, minimum height=1.25cm] (u_rd) at (10.95,4.42) {\sig{u_rd} (\sig{gemm_dma_rd})\\{\scriptsize FSM 4 trạng thái, không buffer}};
 
   \draw[dat] ([yshift=2.2mm]agen_rd.east) -- node[above=1pt, font=\tiny, color=blue!65!black] {burst / spm\_addr} ([yshift=2.2mm]u_rd.west);
   \draw[ctl] ([yshift=-2.2mm]u_rd.west) -- node[below=1pt, font=\tiny, color=red!65!black] {load / next} ([yshift=-2.2mm]agen_rd.east);
@@ -195,18 +193,18 @@ Khối \sig{gemm_dma_engine} được tổ chức thành năm module trong thư 
 \label{fig:dma_arch}
 \end{figure}
 
-\subsubsection{Module đỉnh \sig{gemm_dma_engine.sv} và kiểm tra tham số lúc elaboration}
+\subsubsection{Module đỉnh \sig{gemm_dma_engine} và kiểm tra tham số lúc elaboration}
 
-Module \sig{gemm_dma_engine.sv} đóng vai trò kết nối cấu trúc giữa hai nhánh Read/Write và chuẩn hóa tín hiệu chọn chế độ độ rộng hàng \sig{i_wide} gửi tới bộ sinh địa chỉ AGEN. Phía kênh đọc sử dụng \sig{i_wide = (i_rd_dst == 2'd2)} do vùng đệm \sig{BIAS} lưu mỗi hàng tới 32 word (bố cục rộng 32 word/hàng), trong khi \sig{A} và \sig{B} đóng gói 4 phần tử \sig{INT8} vào một word nên tối đa chỉ có 8 word/hàng (bố cục hẹp). Phía kênh ghi dùng \sig{i_wide = (i_wr_fmt == 1'b0)} để phân biệt kết quả thô \sig{INT32} (32 word/hàng) với kết quả sau \textit{requantization} \sig{INT8} (8 word/hàng). Ngoài ra, một khối \sig{generate} ở mức biên dịch kiểm tra ràng buộc tham số \sig{MAX_BURST_BEATS} nằm trong miền $1 \dots 256$; mọi cấu hình nằm ngoài miền đều kích hoạt \texttt{\$error} và bị chặn đứng ngay trong bước \textit{elaboration}, loại bỏ nguy cơ tràn bộ đếm hoặc sinh độ dài \sig{arlen}/\sig{awlen} 8-bit sai quy cách.
+Module \sig{gemm_dma_engine} nối hai nhánh Read/Write và tạo tín hiệu \sig{i_wide} chọn bố cục hàng cho AGEN. Kênh đọc dùng \sig{i_wide = (i_rd_dst == 2'd2)} do vùng đệm \sig{BIAS} lưu mỗi hàng tới 32 word (bố cục rộng 32 word/hàng), còn \sig{A} và \sig{B} đóng gói 4 phần tử \sig{INT8} vào một word nên tối đa chỉ có 8 word/hàng (bố cục hẹp). Kênh ghi dùng \sig{i_wide = (i_wr_fmt == 1'b0)} để phân biệt kết quả thô \sig{INT32} (32 word/hàng) với kết quả sau \textit{requantization} \sig{INT8} (8 word/hàng). Một khối \sig{generate} kiểm tra \sig{MAX_BURST_BEATS} nằm trong $1 \dots 256$; giá trị ngoài miền gọi \texttt{\$error} ngay lúc elaboration, vì \sig{arlen}/\sig{awlen} chỉ có 8 bit.
 
-\subsubsection{Bộ sinh địa chỉ 2D và cắt burst: \sig{gemm_dma_agen.sv}}
+\subsubsection{Bộ sinh địa chỉ 2D và cắt burst: \sig{gemm_dma_agen}}
 
-Module \sig{gemm_dma_agen.sv} được khởi tạo thành hai thực thể độc lập (\sig{u_agen_rd} và \sig{u_agen_wr}) nhằm bảo đảm hai nhánh vận hành hoàn toàn đồng thời. Để đạt thông lượng tối đa trên AXI4 với ít phép tính số học, khối tạo địa chỉ dùng bốn kỹ thuật sau:
+Module \sig{gemm_dma_agen} có hai thực thể (\sig{u_agen_rd} và \sig{u_agen_wr}) để hai nhánh chạy song song. Khối tạo địa chỉ dùng bốn kỹ thuật:
 
 \begin{enumerate}
-\item \textbf{Gộp đoạn liên tục và tách đoạn có khoảng hở (\sig{is_contig}):} Khi truyền dữ liệu ma trận 2D, các hàng trong DRAM có thể xếp liền kề nhau (\sig{stride == 4 * rwords}) hoặc tách rời nhau do ma trận đang nạp là một tile con trích từ ma trận lớn. Nếu cứng nhắc chia mỗi hàng thành một đoạn tách biệt, một tile kích thước $32 \times 8$ sẽ bị băm nhỏ thành 32 lệnh \sig{AR/AW} rời rạc dài vỏn vẹn 8 beat. Ngược lại, nếu gộp mù quáng khi có khoảng hở giữa hai hàng, DMA sẽ đọc dư vùng nhớ không hợp lệ hoặc ghi đè làm hỏng phần tử lân cận của ma trận ngoài. Đoạn mã~\ref{lst:dma_agen_contig} trình bày cách phát hiện vùng liên tục ngay chu kỳ nhận lệnh \sig{i_load}:
+\item \textbf{Gộp đoạn liên tục và tách đoạn có khoảng hở (\sig{is_contig}):} Các hàng trên DRAM có thể nằm liền nhau (\sig{stride == 4 * rwords}) hoặc cách nhau khi tile được cắt từ ma trận lớn hơn. Nếu luôn tách mỗi hàng thành một đoạn, tile $32 \times 8$ thành 32 lệnh \sig{AR/AW} chỉ dài 8 beat. Nếu gộp cả khi có khoảng hở, DMA đọc thừa hoặc ghi đè phần tử của ma trận ngoài tile. AGEN phát hiện vùng liên tục ngay ở chu kỳ \sig{i_load} (Đoạn mã~\ref{lst:dma_agen_contig}):
 
-\begin{lstlisting}[caption={Gộp đoạn liên tục và cắt burst trong \sig{gemm_dma_agen.sv}},label={lst:dma_agen_contig}]
+\begin{lstlisting}[caption={Gộp đoạn liên tục và cắt burst trong \sig{gemm_dma_agen}},label={lst:dma_agen_contig}]
 function automatic logic [8:0] calc_beats(
   input logic [9:0]  a_page_word,
   input logic [10:0] rem
@@ -223,9 +221,9 @@ assign load_seg_len = is_contig ? 11'(12'(i_rows) * 12'(i_rwords))
                                 : {5'd0, i_rwords};
 \end{lstlisting}
 
-Khi \sig{is_contig = 1}, toàn bộ \sig{rows * rwords} word (tối đa $32\times 32 = 1024 = \text{\sig{11'h400}}$ word) được gộp làm một đoạn duy nhất (\sig{segs_left <= 6'd1}), cho phép phát chuỗi burst kích thước cực đại \sig{MAX_BURST_BEATS} liên tiếp và giảm mạnh tỷ lệ chu kỳ chờ \textit{handshake} \sig{AR}/\sig{AW} cũng như phản hồi \sig{B}. Khi \sig{is_contig = 0}, \sig{segs_left} nhận giá trị \sig{i_rows} để dừng đúng cuối mỗi hàng và cộng bước nhảy \sig{stride} sang hàng tiếp theo. Bộ nhân $6\times 6$ dùng để tính \sig{load_seg_len} chỉ hoạt động duy nhất trong chu kỳ \sig{i_load}.
+Khi \sig{is_contig = 1}, toàn bộ \sig{rows * rwords} word (tối đa $32\times 32 = 1024 = \text{\sig{11'h400}}$ word) được gộp thành một đoạn (\sig{segs_left <= 6'd1}), nên DMA phát liên tiếp các burst dài \sig{MAX_BURST_BEATS} và giảm số lần chờ handshake \sig{AR}/\sig{AW} và phản hồi \sig{B}. Khi \sig{is_contig = 0}, \sig{segs_left} nhận giá trị \sig{i_rows} để dừng đúng cuối mỗi hàng và cộng bước nhảy \sig{stride} sang hàng tiếp theo. Bộ nhân $6\times 6$ tính \sig{load_seg_len} chỉ dùng ở chu kỳ \sig{i_load}.
 
-\item \textbf{Cắt burst theo ba cận và luật biên trang 4~KiB (\sig{calc_beats}):} Chuẩn AXI4 không cho phép bất kỳ burst đơn lẻ nào vượt qua ranh giới trang bộ nhớ 4~KiB (4096~byte = 1024~word) nhằm tránh một giao dịch tràn qua hai phân vùng giải mã địa chỉ khác nhau. Do mỗi beat chiếm 4 byte, vị trí word hiện tại bên trong trang 4~KiB chính là 10 bit \sig{a[11:2]} ($0 \dots 1023$), nên khoảng cách tới ranh giới trang kế tiếp luôn bằng $1024 - a[11{:}2]$. Hàm \sig{calc_beats} lấy giá trị nhỏ nhất của ba cận: số word còn lại của đoạn (\sig{rem}), ngưỡng \sig{MAX_BURST_BEATS}, và khoảng cách tới biên trang $1024 - a[11{:}2]$. Bảng~\ref{tab:dma_burst_ex} minh họa chi tiết cách cắt burst trên hai trường hợp tiêu biểu (liên tục sát biên trang và có khoảng hở qua biên trang) với cấu hình mặc định \sig{MAX_BURST_BEATS = 16}.
+\item \textbf{Cắt burst theo ba cận và luật biên trang 4~KiB (\sig{calc_beats}):} AXI4 cấm burst vượt ranh giới 4~KiB (1024 word). Do mỗi beat chiếm 4 byte, vị trí word hiện tại bên trong trang 4~KiB chính là 10 bit \sig{a[11:2]} ($0 \dots 1023$), nên khoảng cách tới ranh giới trang kế tiếp luôn bằng $1024 - a[11{:}2]$. Hàm \sig{calc_beats} lấy giá trị nhỏ nhất của ba cận: số word còn lại của đoạn (\sig{rem}), ngưỡng \sig{MAX_BURST_BEATS}, và khoảng cách tới biên trang $1024 - a[11{:}2]$. Bảng~\ref{tab:dma_burst_ex} cho hai ví dụ với \sig{MAX_BURST_BEATS = 16}: vùng liên tục sát biên trang và vùng có khoảng hở vắt qua biên trang.
 
 \begin{table}[htbp]
 \centering
@@ -234,7 +232,7 @@ Khi \sig{is_contig = 1}, toàn bộ \sig{rows * rwords} word (tối đa $32\time
 \begingroup\footnotesize\setlength{\tabcolsep}{4pt}
 \begin{tabular}{@{}L{0.20} L{0.16} C{0.11} C{0.07} C{0.09} C{0.12} L{0.25}@{}}
 \toprule
-\textbf{Kịch bản} & \textbf{Địa chỉ đầu} & \textbf{\sig{a[11:2]}} & \textbf{\sig{rem}} & \textbf{\sig{to_4k}} & \textbf{Số beat} & \textbf{Hiệu ứng kỹ thuật} \\
+\textbf{Case} & \textbf{Địa chỉ đầu} & \textbf{\sig{a[11:2]}} & \textbf{\sig{rem}} & \textbf{\sig{to_4k}} & \textbf{Số beat} & \textbf{Ghi chú} \\
 \midrule
 \multirow{3}{=}{Liên tục 256 word (\sig{is_contig=1})} & \sig{0x0003_0FF8} & 1022 & 256 & 2 & 2 (\sig{len=1}) & Cận \sig{to_4k} chặn đúng biên \sig{0x1000}. \\
 & \sig{0x0003_1000} & 0 & 254 & 1024 & 16 (\sig{len=15}) & Lặp 15 burst tối đa 16 beat (240 word). \\
@@ -248,9 +246,9 @@ Khi \sig{is_contig = 1}, toàn bộ \sig{rows * rwords} word (tối đa $32\time
 \endgroup
 \end{table}
 
-\item \textbf{Tính địa chỉ 2D bằng cộng dồn và \textit{Look-ahead Registering}:} Thay vì duy trì bộ nhân phần cứng $6 \times 16$ cho biểu thức $base + r \cdot stride$, AGEN sử dụng hai thanh ghi 32-bit \sig{seg_base} và \sig{cur_addr} cộng dồn tuần tự: bên trong cùng một đoạn thì cập nhật \sig{cur_addr <= cur_addr + 4 * o_burst_beats}, còn khi chuyển sang đoạn mới thì tăng \sig{seg_base <= seg_base + {16'd0, stride}} đồng thời đặt \sig{cur_addr} về đúng nền mới. Việc mở rộng không dấu 16 bit bằng cách nối thêm \sig{16'd0} ở phía cao đảm bảo phép cộng chính xác ngay cả khi \sig{stride[15] = 1} (bước nhảy lớn từ $32\text{ KiB}$ tới sát $64\text{ KiB}$). Đặc biệt, ngay tại xung \sig{i_load} và \sig{i_burst_next}, AGEN chốt sẵn địa chỉ và độ dài burst kế tiếp lên thanh ghi đầu ra \sig{o_burst_addr} và \sig{o_burst_beats}; nhờ vậy, trong suốt thời gian burst hiện tại đang chạy, thông số của burst kế tiếp đã có mặt sẵn ở chân flip-flop với độ trễ tổ hợp bằng 0 khi phát \sig{AR} hoặc \sig{AW}.
+\item \textbf{Tính địa chỉ 2D bằng cộng dồn và chốt trước burst kế tiếp:} Thay cho bộ nhân $6 \times 16$ tính $base + r \cdot stride$, AGEN dùng hai thanh ghi 32 bit \sig{seg_base} và \sig{cur_addr} cộng dồn tuần tự: bên trong cùng một đoạn thì cập nhật \sig{cur_addr <= cur_addr + 4 * o_burst_beats}, còn khi chuyển sang đoạn mới thì tăng \sig{seg_base <= seg_base + {16'd0, stride}} đồng thời đặt \sig{cur_addr} về đúng nền mới. Nối \sig{16'd0} vào phía cao giữ \sig{stride} là số không dấu, nên phép cộng vẫn đúng khi \sig{stride[15] = 1} (bước từ 32~KiB tới gần 64~KiB). Tại xung \sig{i_load} và \sig{i_burst_next}, AGEN chốt sẵn địa chỉ và độ dài burst kế tiếp vào \sig{o_burst_addr} và \sig{o_burst_beats}, nên \sig{AR}/\sig{AW} lấy thẳng từ flip-flop.
 
-\item \textbf{Bộ đếm $(r, w)$ độc lập với ranh giới burst và ánh xạ địa chỉ Scratchpad:} Việc chia cắt burst phía DRAM hoàn toàn tách rời khỏi cách đánh địa chỉ cục bộ trong SPM. AGEN duy trì cặp thanh ghi $(r, w)$ chỉ tăng khi nhận xung báo truyền thành công một word (\sig{i_word_next}). Địa chỉ word đưa tới SRAM được tạo trực tiếp bằng phép nối bit thuần túy không tiêu tốn cổng cộng:
+\item \textbf{Bộ đếm $(r, w)$ độc lập với ranh giới burst và ánh xạ địa chỉ Scratchpad:} Cách cắt burst phía DRAM không ảnh hưởng tới địa chỉ trong SPM. Cặp thanh ghi $(r, w)$ chỉ tăng khi một word được truyền xong (\sig{i_word_next}), và địa chỉ SPM chỉ là phép nối bit, không cần bộ cộng:
 {\small
 \[
 \text{\sig{o_spm_addr}} =
@@ -260,12 +258,12 @@ Khi \sig{is_contig = 1}, toàn bộ \sig{rows * rwords} word (tối đa $32\time
 \end{cases}
 \]
 }
-Riêng trong pha nạp \textit{Job Descriptor} (\sig{dst = 3}), đường \sig{o_word_idx = w[3:0]} được dùng để đánh số từ $0$ đến $15$ cho 16 word trả về Main FSM, đảm bảo chỉ số luôn liên tục ngay cả khi cấu hình \sig{MAX_BURST_BEATS} nhỏ hơn 16 buộc lệnh phải chia thành nhiều burst nhỏ.
+Khi nạp descriptor (\sig{dst = 3}), \sig{o_word_idx = w[3:0]} đánh số 16 word gửi về Main FSM từ 0 tới 15, kể cả khi \sig{MAX_BURST_BEATS} nhỏ hơn 16 và lệnh bị chia thành nhiều burst.
 \end{enumerate}
 
-\subsubsection{Kênh Read (\sig{gemm_dma_rd.sv}): Đường thẳng Zero-Buffer và xử lý lỗi}
+\subsubsection{Kênh Read (\sig{gemm_dma_rd}): nối thẳng không buffer và xử lý lỗi}
 
-Khác với kiến trúc DMA truyền thống thường đặt FIFO trên cả hai chiều đọc và ghi, kênh đọc \sig{gemm_dma_rd.sv} nối trực tiếp tổ hợp dữ liệu \sig{m_axi_rdata} sang cổng ghi \sig{o_spm_wr_data} (khi nạp A, B, BIAS) và sang \sig{o_desc_data} (khi nạp descriptor) mà không sử dụng bất kỳ tầng FIFO đệm nào. Cách nối thẳng này không cần thêm thanh ghi đệm và vẫn đúng nhờ hai đặc điểm: thứ nhất, cổng ghi SPM luôn sẵn sàng tiếp nhận dữ liệu không có \textit{backpressure} (\sig{i_spm_wr_ready = 1}); thứ hai, \sig{gemm_main_fsm} chốt trực tiếp word descriptor ngay trong chu kỳ \sig{o_desc_valid = 1}. Nhờ tín hiệu sẵn sàng đọc \sig{m_axi_rready = (state == RD_DATA) && i_spm_wr_ready}, mỗi beat hợp lệ trên kênh \sig{R} từ DRAM đi thẳng vào SRAM ở chính cạnh lên clock đó với thông lượng tối đa 1 word/chu kỳ.
+Kênh đọc không có FIFO: \sig{m_axi_rdata} nối thẳng sang \sig{o_spm_wr_data} (khi nạp A, B, BIAS) và \sig{o_desc_data} (khi nạp descriptor). Cách này đúng vì cổng ghi SPM không có backpressure (\sig{i_spm_wr_ready = 1}) và \sig{gemm_main_fsm} chốt word descriptor ngay trong chu kỳ \sig{o_desc_valid = 1}. Với \sig{m_axi_rready = (state == RD_DATA) && i_spm_wr_ready}, mỗi beat \sig{R} được ghi vào SPM ngay ở cạnh clock đó, 1 word/chu kỳ.
 
 \begin{figure}[htbp]
 \centering
@@ -273,7 +271,7 @@ Khác với kiến trúc DMA truyền thống thường đặt FIFO trên cả h
 \begin{tikzpicture}[font=\small]
   % Top: RD FSM
   \draw[blue!60!black, fill=gray!2, rounded corners=3pt, line width=0.8pt] (-0.2,2.95) rectangle (18.8,6.25);
-  \node[anchor=west, font=\bfseries\footnotesize, color=blue!60!black] at (0.15,5.95) {Read FSM (\sig{gemm_dma_rd} -- 4-State One-Hot)};
+  \node[anchor=west, font=\bfseries\footnotesize, color=blue!60!black] at (0.15,5.95) {Read FSM (\sig{gemm_dma_rd}, 4-state one-hot)};
 
   \node[blkc, minimum width=2.35cm, minimum height=0.95cm] (ri) at (1.55,4.35) {\sig{RD_IDLE} (\sig{4'h1})\\{\scriptsize \sig{o_rd_busy=0}}};
   \node[blkd, minimum width=2.35cm, minimum height=0.95cm] (ra) at (6.35,4.35) {\sig{RD_ADDR} (\sig{4'h2})\\{\scriptsize \sig{ARVALID=1}}};
@@ -288,7 +286,7 @@ Khác với kiến trúc DMA truyền thống thường đặt FIFO trên cả h
 
   % Bottom: WR FSM
   \draw[red!65!black, fill=gray!2, rounded corners=3pt, line width=0.8pt] (-0.2,-0.45) rectangle (18.8,2.75);
-  \node[anchor=west, font=\bfseries\footnotesize, color=red!65!black] at (0.15,2.47) {Write FSM (\sig{gemm_dma_wr} -- 5-State One-Hot)};
+  \node[anchor=west, font=\bfseries\footnotesize, color=red!65!black] at (0.15,2.47) {Write FSM (\sig{gemm_dma_wr}, 5-state one-hot)};
 
   \node[blkc, minimum width=1.9cm, minimum height=0.95cm] (wi) at (1.25,1.05) {\sig{WR_IDLE} (\sig{01})\\{\scriptsize \sig{o_wr_busy=0}}};
   \node[blkd, minimum width=1.9cm, minimum height=0.95cm] (wn) at (5.05,1.05) {\sig{WR_NEXT} (\sig{02})\\{\scriptsize chọn burst}};
@@ -307,12 +305,12 @@ Khác với kiến trúc DMA truyền thống thường đặt FIFO trên cả h
 \label{fig:dma_fsm}
 \end{figure}
 
-FSM của \sig{u_rd} (Hình~\ref{fig:dma_fsm}, phần trên) sử dụng mã hóa \textit{one-hot} với bốn trạng thái (\sig{RD_IDLE}, \sig{RD_ADDR}, \sig{RD_DATA}, \sig{RD_FIN}). Ngay khi nhận lệnh ở \sig{RD_IDLE}, mạch tổ hợp \sig{cmd_invalid} kiểm tra bốn điều kiện sai cấu hình gồm \sig{rows == 0}, \sig{rwords == 0}, \sig{stride[1:0] != 2'b00} hoặc \sig{base[1:0] != 2'b00}. Nếu vi phạm bất kỳ điều kiện nào, FSM bỏ qua bước khởi tạo AGEN, chốt \sig{err <= 1} và chuyển thẳng tới \sig{RD_FIN} để báo xung lỗi \sig{o_rd_error = 1} ngay ở chu kỳ kế tiếp mà không phát giao dịch AXI hay chạm vào SRAM. Lựa chọn giới hạn mỗi lần một burst đọc đang xử lý giúp loại bỏ hoàn toàn hàng đợi theo dõi đa giao dịch mà mức tổn hao 1 chu kỳ \sig{RD_ADDR} giữa hai burst 16 beat (khoảng 6\%) hoàn toàn được che lấp bởi cơ chế ping-pong hai bank.
+FSM của \sig{u_rd} (Hình~\ref{fig:dma_fsm}, phần trên) sử dụng mã hóa \textit{one-hot} với bốn trạng thái (\sig{RD_IDLE}, \sig{RD_ADDR}, \sig{RD_DATA}, \sig{RD_FIN}). Khi nhận lệnh ở \sig{RD_IDLE}, mạch tổ hợp \sig{cmd_invalid} kiểm tra bốn điều kiện sai cấu hình gồm \sig{rows == 0}, \sig{rwords == 0}, \sig{stride[1:0] != 2'b00} hoặc \sig{base[1:0] != 2'b00}. Nếu có một điều kiện sai, FSM không nạp AGEN, chốt \sig{err <= 1} và sang thẳng \sig{RD_FIN}, báo \sig{o_rd_error = 1} ở chu kỳ sau mà không phát giao dịch AXI hay ghi SPM. Chỉ cho một burst đọc đang chạy nên không cần bảng theo dõi nhiều giao dịch; cái giá là 1 chu kỳ \sig{RD_ADDR} giữa hai burst 16 beat (khoảng 6\,\%).
 
-Một cơ chế bảo vệ quan trọng trong \sig{gemm_dma_rd.sv} là phát hiện đồng thời cả ba dạng sai sót trên kênh \sig{R} và loại bỏ sạch các beat dư thừa khi \sig{m_axi_rlast} đến muộn (Đoạn mã~\ref{lst:dma_rd_err}):
+\sig{gemm_dma_rd} bắt ba loại lỗi trên kênh \sig{R} và bỏ các beat thừa khi \sig{m_axi_rlast} đến muộn (Đoạn mã~\ref{lst:dma_rd_err}):
 
 \Needspace{10\baselineskip}
-\begin{lstlisting}[caption={Bắt lỗi \sig{rresp}/\sig{rlast} và chặn ghi beat dư trong \sig{gemm_dma_rd.sv}},label={lst:dma_rd_err}]
+\begin{lstlisting}[caption={Bắt lỗi \sig{rresp}/\sig{rlast} và chặn ghi beat dư trong \sig{gemm_dma_rd}},label={lst:dma_rd_err}]
 assign r_fire   = m_axi_rvalid && m_axi_rready;
 assign in_burst = (got < exp);
 assign got_next = in_burst ? (got + 9'd1) : exp;
@@ -322,9 +320,9 @@ assign beat_err = (m_axi_rresp != 2'b00) ||
 assign o_spm_wr_valid = (state == RD_DATA) && r_fire && in_burst && (dst != 2'd3);
 \end{lstlisting}
 
-Khi phát hiện phản hồi lỗi \sig{rresp != 2'b00} hoặc tín hiệu kết thúc \sig{rlast} đến sớm hơn số beat kỳ vọng (\sig{got_next < exp}), thanh ghi \sig{err <= 1} được chốt nhằm ngăn không cho phát thêm \sig{AR} tiếp theo và kết thúc bằng \sig{o_rd_error = 1}. Trong trường hợp ngoại lệ \sig{rlast} đến muộn hơn số beat khai báo (\sig{!m_axi_rlast && (got_next == exp)}), theo quy định giao thức AXI4, master không được ngắt ngang kênh \sig{R} khi chưa \textit{handshake} được beat có \sig{m_axi_rlast = 1} nhằm tránh treo bus hệ thống. Bằng cách kẹp bộ đếm \sig{got} tại giá trị trần \sig{exp}, điều kiện \sig{in_burst = (got < exp)} tự động rơi về \sig{0} cho toàn bộ các beat dư phía sau: mọi tín hiệu \sig{o_spm_wr_valid}, \sig{o_desc_valid} và \sig{o_agen_word_next} bị khóa bằng \sig{0} để bảo vệ nguyên vẹn vùng nhớ kế bên, trong khi \sig{m_axi_rready} vẫn giữ ở mức \sig{1} để thu nhận và hủy bỏ các beat rác cho tới khi xuất hiện \sig{m_axi_rlast = 1}, rồi mới kết thúc tại \sig{RD_FIN} với \sig{o_rd_error = 1}.
+Khi phát hiện phản hồi lỗi \sig{rresp != 2'b00} hoặc tín hiệu kết thúc \sig{rlast} đến sớm hơn số beat kỳ vọng (\sig{got_next < exp}), FSM chốt \sig{err <= 1}, không phát \sig{AR} kế tiếp và kết thúc bằng \sig{o_rd_error = 1}. Khi \sig{rlast} đến muộn hơn số beat đã khai báo (\sig{!m_axi_rlast && (got_next == exp)}), master vẫn phải nhận tới beat có \sig{m_axi_rlast = 1}, nếu không bus bị treo. Bộ đếm \sig{got} dừng ở \sig{exp}, nên \sig{in_burst = (got < exp)} bằng \sig{0} với mọi beat thừa: \sig{o_spm_wr_valid}, \sig{o_desc_valid} và \sig{o_agen_word_next} bị khóa, còn \sig{m_axi_rready} vẫn bằng \sig{1} để nhận rồi bỏ các beat này tới \sig{m_axi_rlast = 1}. Sau đó FSM về \sig{RD_FIN} với \sig{o_rd_error = 1}.
 
-Khi nhận tín hiệu dừng chủ động \sig{i_rd_abort = 1} trong lúc đang vận hành, thanh ghi \sig{abort_seen <= 1} chốt trạng thái yêu cầu nên chỉ cần một xung đơn chu kỳ cũng bảo đảm dừng giao dịch kế tiếp. Burst hiện hành ở \sig{RD_DATA} vẫn chạy trọn vẹn tới \sig{rlast} để giữ đúng chuẩn AXI rồi mới rẽ sang \sig{RD_FIN}. Cờ dừng chủ động không tự sinh lỗi: nếu quá trình không phát sinh lỗi bus, kênh kết thúc bằng \sig{o_rd_done = 1}; ngược lại, nếu vừa có \sig{abort} vừa có lỗi giao thức, cờ lỗi được ưu tiên phát \sig{o_rd_error = 1}. Bảng~\ref{tab:dma_rd_err_matrix} tổng hợp đầy đủ ma trận phản ứng của cả hai kênh Read và Write trước mọi tình huống lỗi và \sig{abort}.
+Với \sig{i_rd_abort = 1}, thanh ghi \sig{abort_seen} giữ yêu cầu, nên một xung một chu kỳ là đủ. Burst đang ở \sig{RD_DATA} vẫn chạy tới \sig{rlast} rồi FSM mới sang \sig{RD_FIN}. Abort không phải lỗi: không có lỗi bus thì kênh báo \sig{o_rd_done = 1}; có cả abort và lỗi thì báo \sig{o_rd_error = 1}. Bảng~\ref{tab:dma_rd_err_matrix} tóm tắt cách hai kênh xử lý từng trường hợp.
 
 \begin{table}[htbp]
 \centering
@@ -347,13 +345,13 @@ Yêu cầu dừng \sig{i_*_abort = 1} đơn lẻ & Giữ \sig{abort_seen <= 1}, 
 \endgroup
 \end{table}
 
-\subsubsection{Hàng đợi ghi \sig{gemm_dma_wfifo.sv} và kỹ thuật Registered Head}
+\subsubsection{Hàng đợi ghi \sig{gemm_dma_wfifo} và thanh ghi head}
 
-Trái ngược với kênh đọc có thể đẩy thẳng vào bộ nhớ đệm, kênh ghi (\sig{STORE_C}) bắt buộc phải bố trí một Write FIFO đồng bộ 4$\times$32-bit (\sig{gemm_dma_wfifo.sv}) nằm giữa cổng đọc Buffer C và kênh \sig{W} của AXI4. Sự cần thiết của hàng đợi này bắt nguồn từ mâu thuẫn cố hữu giữa hai ràng buộc phần cứng: thứ nhất, Buffer C có độ trễ đọc đồng bộ đúng 1 chu kỳ clock (phát lệnh đọc tại chu kỳ $t$ thì tới $t+1$ dữ liệu mới về trên \sig{i_spm_rd_rdata}); thứ hai, giao thức AXI4 nghiêm cấm thay đổi dữ liệu \sig{m_axi_wdata} và \sig{m_axi_wlast} trong suốt thời gian \sig{m_axi_wvalid = 1} nhưng \sig{m_axi_wready = 0}. Nếu thiếu bộ đệm trung gian, word vừa đọc ra từ SRAM tại chu kỳ $t+1$ sẽ bị thất thoát hoặc ghi đè khi phía slave bất ngờ kéo nghẽn kênh ghi \sig{W}.
+Kênh ghi (\sig{STORE_C}) cần một FIFO đồng bộ 4$\times$32 bit (\sig{gemm_dma_wfifo}) giữa cổng đọc buffer C và kênh \sig{W}. Buffer C trả dữ liệu sau 1 chu kỳ (đọc ở $t$, dữ liệu về ở $t+1$), còn AXI4 cấm đổi \sig{m_axi_wdata} và \sig{m_axi_wlast} khi \sig{m_axi_wvalid = 1} và \sig{m_axi_wready = 0}. Không có FIFO, word đọc ra ở $t+1$ sẽ mất khi slave hạ \sig{wready}.
 
-Nhằm giúp chân dữ liệu \sig{m_axi_wdata} lấy thẳng từ đầu ra của một thanh ghi thuần túy thay vì đi qua tầng bộ chọn mảng RAM vòng \sig{mem[0:3]}, module \sig{gemm_dma_wfifo.sv} sử dụng kiến trúc \textit{Registered Head} (Đoạn mã~\ref{lst:dma_wfifo_head}). Khi hàng đợi đang rỗng (\sig{cnt == 0}) hoặc khi phần tử cuối cùng trong hàng đợi được rút ra đồng thời đúng chu kỳ có dữ liệu mới đẩy vào (\sig{cnt == 1 && i_pop && i_push}), dữ liệu đầu vào \sig{i_din} đi vòng trực tiếp (\textit{bypass}) lên thanh ghi đỉnh \sig{head}. Ngược lại, nếu rút ra khi hàng đợi vẫn còn ít nhất hai phần tử (\sig{cnt > 1}), phần tử kế tiếp \sig{mem[rd_ptr + 1]} được kéo sẵn lên \sig{head} ngay tại cạnh clock đó.
+Để \sig{m_axi_wdata} lấy thẳng từ một thanh ghi thay vì qua mux đọc mảng \sig{mem[0:3]}, FIFO giữ phần tử đầu trong thanh ghi \sig{head} (Đoạn mã~\ref{lst:dma_wfifo_head}). Khi hàng đợi rỗng (\sig{cnt == 0}) hoặc khi phần tử cuối cùng trong hàng đợi được rút ra đồng thời đúng chu kỳ có dữ liệu mới đẩy vào (\sig{cnt == 1 && i_pop && i_push}), \sig{i_din} được ghi thẳng vào \sig{head}. Khi rút ra lúc còn từ hai phần tử trở lên (\sig{cnt > 1}), \sig{mem[rd_ptr + 1]} được nạp vào \sig{head} ở cùng cạnh clock.
 
-\begin{lstlisting}[caption={Kỹ thuật Registered Head trong \sig{gemm_dma_wfifo.sv}},label={lst:dma_wfifo_head}]
+\begin{lstlisting}[caption={Thanh ghi head trong \sig{gemm_dma_wfifo}},label={lst:dma_wfifo_head}]
 always_ff @(posedge clk) begin
   if (i_push) mem[wr_ptr] <= i_din;
   if ((cnt == 3'd0) && i_push) begin
@@ -366,11 +364,11 @@ end
 assign o_head = head;
 \end{lstlisting}
 
-Độ sâu \sig{WFIFO_DEPTH = 4} được lựa chọn vừa khít với cấu trúc pipeline 2 chu kỳ khi khép vòng đọc SRAM (1 chu kỳ chờ SRAM trả dữ liệu + 1 chu kỳ đẩy vào \sig{head}), vừa đủ để duy trì tốc độ truyền liên tục 1 beat/chu kỳ khi tuyến AXI thông suốt lẫn hấp thụ đủ dư địa đọc trước khi slave kéo \textit{backpressure} \sig{wready = 0}, tránh lãng phí diện tích cho tầng thứ năm trở đi.
+Vòng đọc SPM dài 2 chu kỳ (1 chu kỳ chờ SPM, 1 chu kỳ ghi vào \sig{head}). Độ sâu \sig{WFIFO_DEPTH = 4} đủ để giữ 1 beat/chu kỳ khi bus thông và chứa các word đã đọc trước khi slave hạ \sig{wready}.
 
-\subsubsection{Kênh Write (\sig{gemm_dma_wr.sv}) và cơ chế Credit 1-bit \sig{inflight}}
+\subsubsection{Kênh Write (\sig{gemm_dma_wr}) và cơ chế Credit 1-bit \sig{inflight}}
 
-Vì dữ liệu đọc từ Buffer C luôn trễ hơn lệnh phát đọc đúng 1 chu kỳ, nếu bộ điều khiển chỉ xét điều kiện \sig{i_wfifo_cnt < 4} để cho phép phát lệnh đọc mới ở chu kỳ $t$, kịch bản tràn hàng đợi sẽ xảy ra tại $t+1$ nếu ở thời điểm $t$ hàng đợi đang chứa 3 phần tử và đã có sẵn một dữ liệu đọc từ $t-1$ chuẩn bị đổ vào trong lúc \sig{m_axi_wready = 0}. Để loại bỏ triệt để nguy cơ tràn mà vẫn lấp đầy hoàn toàn cả 4 ngăn của WFIFO khi kênh \sig{W} bị chặn, module \sig{gemm_dma_wr.sv} hiện thực cơ chế kiểm soát \textit{credit} 1-bit \sig{inflight} như Đoạn mã~\ref{lst:dma_wr_credit}:
+Dữ liệu buffer C về sau lệnh đọc 1 chu kỳ. Nếu chỉ xét \sig{i_wfifo_cnt < 4} để phát lệnh đọc ở chu kỳ $t$, FIFO tràn ở $t+1$ khi nó đang chứa 3 phần tử, còn một word đọc từ $t-1$ sắp về và \sig{m_axi_wready = 0}. \sig{gemm_dma_wr} tính thêm word đang trên đường về bằng credit 1 bit \sig{inflight} (Đoạn mã~\ref{lst:dma_wr_credit}), nên FIFO đầy được cả 4 ô mà không tràn:
 
 \begin{lstlisting}[caption={Cơ chế Credit 1-bit \sig{inflight} và điều kiện rời \sig{WR_BURST}},label={lst:dma_wr_credit}]
 assign spm_rd_fire    = o_spm_rd_valid && i_spm_rd_ready;
@@ -383,9 +381,9 @@ assign w_done_now   = (w_left == 9'd0) || (w_fire && (w_left == 9'd1));
 assign m_axi_wvalid = (state == WR_BURST) && !i_wfifo_empty && (w_left > 9'd0);
 \end{lstlisting}
 
-Do độ trễ đọc đồng bộ của SRAM cố định đúng 1 chu kỳ, tại mọi thời điểm chỉ tồn tại tối đa một yêu cầu đọc SRAM đang di chuyển trên đường về, được ghi nhận chính xác bằng một flip-flop đơn \sig{inflight <= spm_rd_fire}. Tổng \sig{i_wfifo_cnt + inflight} phản ánh chính xác số ô trống đã bị chiếm hoặc đã đặt chỗ trong WFIFO, bảo đảm toán học rằng mức chiếm dụng không bao giờ vượt quá \sig{WFIFO_DEPTH = 4}.
+Vì SPM trả dữ liệu sau đúng 1 chu kỳ, mỗi lúc có nhiều nhất một lệnh đọc chưa về, nên một flip-flop \sig{inflight <= spm_rd_fire} là đủ. Tổng \sig{i_wfifo_cnt + inflight} là số ô đã dùng hoặc đã giữ chỗ, nên không vượt \sig{WFIFO_DEPTH = 4}.
 
-FSM của kênh ghi \sig{u_wr} (Hình~\ref{fig:dma_fsm}, phần dưới) gồm năm trạng thái one-hot (\sig{WR_IDLE}, \sig{WR_NEXT}, \sig{WR_BURST}, \sig{WR_RESP}, \sig{WR_FIN}). Trạng thái trung gian \sig{WR_NEXT} đóng vai trò cầu nối thiết lập pipeline khởi động dài 4 chu kỳ cho tới beat dữ liệu đầu tiên trên kênh \sig{W} như minh họa ở Bảng~\ref{tab:dma_wr_pipe}. Bên trong \sig{WR_BURST}, ba tiến trình chạy hoàn toàn song song: duy trì \sig{m_axi_awvalid = aw_pend} tới khi gặp \sig{m_axi_awready}, phát đọc SRAM theo hạn mức credit (\sig{rd_left--}), và đẩy dữ liệu từ đỉnh \sig{head} ra kênh \sig{W} (\sig{w_left--}). Do biểu thức \sig{m_axi_wvalid} không phụ thuộc vào \sig{aw_pend} hay \sig{m_axi_awready}, dữ liệu \sig{W} được phép khởi phát trước hoặc cùng lúc với kênh địa chỉ \sig{AW}. Kết hợp với điều kiện rời \sig{WR_BURST} là \sig{aw_done_now && w_done_now}, kênh ghi vận hành chính xác trên cả ba thứ tự \textit{handshake} của AXI4: địa chỉ \sig{AW} xong trước \sig{WLAST}, \sig{AW} \textit{handshake} cùng một chu kỳ với \sig{WLAST}, hoặc toàn bộ các beat \sig{W} (kể cả \sig{WLAST}) kết thúc trước khi slave nhả \sig{m_axi_awready}. Sau khi qua \sig{WR_RESP} thu nhận \sig{bresp}, FSM quay lại \sig{WR_NEXT} để kiểm tra điều kiện dừng \sig{wr_stop = err || abort_seen || !has_burst}, chuyển sang \sig{WR_FIN} và kích xung \sig{o_wfifo_clr} nếu có lỗi hoặc dừng sớm để dọn sạch hàng đợi cho lần truyền kế tiếp.
+FSM của kênh ghi \sig{u_wr} (Hình~\ref{fig:dma_fsm}, phần dưới) gồm năm trạng thái one-hot (\sig{WR_IDLE}, \sig{WR_NEXT}, \sig{WR_BURST}, \sig{WR_RESP}, \sig{WR_FIN}). Từ lúc nhận lệnh tới beat \sig{W} đầu tiên mất 4 chu kỳ, kể cả chu kỳ ở \sig{WR_NEXT} (Bảng~\ref{tab:dma_wr_pipe}). Trong \sig{WR_BURST}, ba việc chạy song song: giữ \sig{m_axi_awvalid = aw_pend} tới khi gặp \sig{m_axi_awready}, đọc SPM theo credit (giảm \sig{rd_left}), và đẩy \sig{head} ra kênh \sig{W} (giảm \sig{w_left}). Do biểu thức \sig{m_axi_wvalid} không phụ thuộc vào \sig{aw_pend} hay \sig{m_axi_awready}, beat \sig{W} có thể đi trước hoặc cùng lúc với \sig{AW}. Với điều kiện rời \sig{WR_BURST} là \sig{aw_done_now && w_done_now}, kênh ghi đúng với cả ba thứ tự handshake mà AXI4 cho phép: địa chỉ \sig{AW} xong trước \sig{WLAST}, \sig{AW} \textit{handshake} cùng một chu kỳ với \sig{WLAST}, hoặc toàn bộ các beat \sig{W} (kể cả \sig{WLAST}) kết thúc trước khi slave nhả \sig{m_axi_awready}. Sau khi qua \sig{WR_RESP} thu nhận \sig{bresp}, FSM quay lại \sig{WR_NEXT} để kiểm tra điều kiện dừng \sig{wr_stop = err || abort_seen || !has_burst}, rồi sang \sig{WR_FIN}; nếu có lỗi hoặc abort, xung \sig{o_wfifo_clr} xóa FIFO cho lệnh sau.
 
 \begin{table}[htbp]
 \centering
@@ -394,13 +392,13 @@ FSM của kênh ghi \sig{u_wr} (Hình~\ref{fig:dma_fsm}, phần dưới) gồm n
 \begingroup\footnotesize
 \begin{tabular}{@{}L{0.10} L{0.15} L{0.25} L{0.25} L{0.25}@{}}
 \toprule
-\textbf{Chu kỳ} & \textbf{Trạng thái} & \textbf{Hoạt động cổng \sig{AW} \& \sig{SPM_RD}} & \textbf{Trạng thái \sig{u_wfifo} \& \sig{head}} & \textbf{Kênh \sig{W} \& \sig{B}} \\
+\textbf{Chu kỳ} & \textbf{Trạng thái} & \textbf{Cổng \sig{AW} \& \sig{SPM_RD}} & \textbf{Trạng thái \sig{u_wfifo} \& \sig{head}} & \textbf{Kênh \sig{W} \& \sig{B}} \\
 \midrule
 $t_0$ & \sig{WR_IDLE} & Nhận \sig{i_wr_start=1}, nạp AGEN & Rỗng (\sig{cnt=0}) & Tắt (\sig{wvalid=0}) \\
 $t_0+1$ & \sig{WR_NEXT} & Kiểm \sig{!wr_stop}, chốt \sig{awlen=3} & Rỗng (\sig{cnt=0}) & Tắt (\sig{wvalid=0}) \\
 $t_0+2$ & \sig{WR_BURST} & Bật \sig{awvalid=1}, phát \sig{RD(addr=0)} & Đang chờ \sig{RD0} về & Tắt (\sig{wvalid=0}) \\
 $t_0+3$ & \sig{WR_BURST} & \sig{AW} handshake; \sig{RD0} về, phát \sig{RD(1)} & Bypass \sig{RD0} lên \sig{head} (\sig{cnt=1}) & Sẵn sàng bật \sig{wvalid=1} \\
-$t_0+4 \dots 7$ & \sig{WR_BURST} & Phát \sig{RD(2,3)}; đẩy liên tiếp vào FIFO & Bơm liên hoàn qua bypass/mem & Handshake beat 0..3; \sig{wlast=1} ở $t_0+7$ \\
+$t_0+4 \dots 7$ & \sig{WR_BURST} & Phát \sig{RD(2,3)}; đẩy liên tiếp vào FIFO & Nạp liên tục qua \sig{head}/\sig{mem} & Handshake beat 0..3; \sig{wlast=1} ở $t_0+7$ \\
 $t_0+8$ & \sig{WR_RESP} & Chờ \sig{m_axi_bvalid=1}, kiểm \sig{bresp} & Rỗng (\sig{cnt=0}) & \sig{m_axi_bready=1} nhận phản hồi \\
 $t_0+9$ & \sig{WR_NEXT} & \sig{has_burst=0} $\rightarrow$ nhảy sang \sig{WR_FIN} & Rỗng (\sig{cnt=0}) & Xuất \sig{o_wr_done=1} đến $t_0+10$ \\
 \bottomrule
@@ -408,8 +406,8 @@ $t_0+9$ & \sig{WR_NEXT} & \sig{has_burst=0} $\rightarrow$ nhảy sang \sig{WR_FI
 \endgroup
 \end{table}
 
-\subsubsection{Tối ưu phần cứng cấp khối: tách nhóm Reset, cách ly tổ hợp AXI và dừng hai tầng}
+\subsubsection{Reset, đường tổ hợp AXI và dừng hai bước}
 
-Xuyên suốt bốn module tuần tự của khối DMA (\sig{u_agen_rd}, \sig{u_agen_wr}, \sig{u_rd}, \sig{u_wr} và \sig{u_wfifo}), toàn bộ các phần tử nhớ được phân tách có chủ đích thành hai nhóm khối \sig{always_ff} tách biệt theo chức năng. Nhóm thanh ghi dữ liệu và địa chỉ --- bao gồm \sig{seg_base}, \sig{cur_addr} trong AGEN, \sig{awaddr} trong \sig{u_wr}, cùng mảng vòng \sig{mem[0:3]} và thanh ghi đỉnh \sig{head} trong \sig{u_wfifo} --- được mô tả bằng \sig{always_ff @(posedge clk)} không nối mạng reset, vì mọi thanh ghi này luôn được nạp giá trị mới hợp lệ trước khi phát hành giao dịch trên bus. Việc lược bỏ chân reset và mạch điều khiển phụ trên đường dữ liệu giúp giảm đáng kể \textit{fanout} của tín hiệu \sig{rst_n}. Ngược lại, nhóm thanh ghi trạng thái và điều khiển giao thức --- gồm FSM \sig{state}, cờ \sig{err}, \sig{abort_seen}, \sig{aw_pend}, \sig{inflight}, các bộ đếm burst và con trỏ \sig{u_wfifo} --- sử dụng reset bất đồng bộ kết hợp \textit{soft clear} đồng bộ \sig{i_soft_clr}, bảo đảm trạng thái xác định ngay sau reset và khôi phục trạng thái rảnh chỉ trong một chu kỳ.
+Trong năm thực thể tuần tự của DMA (\sig{u_agen_rd}, \sig{u_agen_wr}, \sig{u_rd}, \sig{u_wr}, \sig{u_wfifo}), thanh ghi chia làm hai nhóm \sig{always_ff}. Thanh ghi dữ liệu và địa chỉ (\sig{seg_base}, \sig{cur_addr} trong AGEN, \sig{awaddr} trong \sig{u_wr}, \sig{mem[0:3]} và \sig{head} trong \sig{u_wfifo}) không có reset, vì chúng luôn được nạp trước khi dùng; cách này giảm fanout của \sig{rst_n}. Thanh ghi điều khiển (\sig{state}, \sig{err}, \sig{abort_seen}, \sig{aw_pend}, \sig{inflight}, các bộ đếm burst và con trỏ FIFO) có reset bất đồng bộ và soft clear đồng bộ \sig{i_soft_clr}, nên về trạng thái rảnh sau một chu kỳ.
 
-Song song với phân tách reset, để không tạo vòng tổ hợp (\textit{combinational loop}) qua AXI Crossbar của SoC Chipyard, mọi tín hiệu phát ra giao diện AXI4-Full (\sig{arvalid}, \sig{araddr}, \sig{arlen}, \sig{awvalid}, \sig{awaddr}, \sig{awlen}, \sig{wvalid}, \sig{wdata}, \sig{wlast}) đều xuất trực tiếp từ đầu ra thanh ghi hoặc chỉ đi qua phép gán hằng số cố định, không tồn tại bất kỳ đường dẫn tổ hợp nào đi từ các đầu vào AXI (\sig{arready}, \sig{awready}, \sig{wready}, \sig{rvalid}, \sig{bvalid}) quay ngược ra đầu ra của cùng chu kỳ. Ngoại lệ duy nhất là tín hiệu \sig{m_axi_rready = (state == RD_DATA) && i_spm_wr_ready}, vốn chỉ phụ thuộc tín hiệu sẵn sàng nội bộ của SPM. Cuối cùng, khi hệ thống kích hoạt khởi tạo lại mềm, khối \sig{gemm_main_fsm} và DMA phối hợp dừng hai tầng: trước tiên giữ cao \sig{i_rd_abort}/\sig{i_wr_abort} để DMA thu hồi trọn vẹn mọi burst đã cam kết trên bus rồi mới kích xung \sig{i_soft_clr} sau khi cả \sig{o_rd_busy} và \sig{o_wr_busy} đồng thời hạ về \sig{0}, bảo vệ bus SoC không bao giờ rơi vào trạng thái treo.
+Để không tạo vòng tổ hợp qua crossbar AXI của SoC, mọi tín hiệu ra AXI4-Full (\sig{arvalid}, \sig{araddr}, \sig{arlen}, \sig{awvalid}, \sig{awaddr}, \sig{awlen}, \sig{wvalid}, \sig{wdata}, \sig{wlast}) đều lấy từ thanh ghi hoặc hằng số; không có đường tổ hợp từ đầu vào AXI (\sig{arready}, \sig{awready}, \sig{wready}, \sig{rvalid}, \sig{bvalid}) ra đầu ra trong cùng chu kỳ. Ngoại lệ là \sig{m_axi_rready = (state == RD_DATA) && i_spm_wr_ready}, chỉ phụ thuộc tín hiệu ready của SPM. Khi soft reset, \sig{gemm_main_fsm} dừng DMA theo hai bước: giữ \sig{i_rd_abort}/\sig{i_wr_abort} để DMA chạy xong các burst đã phát, rồi mới phát \sig{i_soft_clr} khi cả \sig{o_rd_busy} và \sig{o_wr_busy} về \sig{0}. Nhờ vậy bus không bị treo giữa burst.

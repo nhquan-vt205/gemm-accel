@@ -48,7 +48,7 @@ Bảng~\ref{tab:sa_ports} liệt kê các cổng của khối.
 
 \subsubsection{Sơ đồ khối}
 
-Mã nguồn nằm trong \path{src/rtl/systolic_array/}. Dữ liệu đi theo một chiều từ trên xuống trong Hình~\ref{fig:sa_arch}:
+Dữ liệu đi theo một chiều từ trên xuống trong Hình~\ref{fig:sa_arch}:
 \begin{itemize}
   \item \sig{gemm_tile_seq} (\sig{u_seq}) đếm tile và bước $k$, phát yêu cầu đọc SPM và gửi thông tin của từng tile (metadata) cho khối xả.
   \item \sig{gemm_skew} (\sig{u_skew}) chốt dữ liệu SPM vào một tầng đầu vào, rồi làm trễ lane A thứ $r$ thêm $r$ chu kỳ và lane B thứ $c$ thêm $c$ chu kỳ để hai toán hạng gặp nhau đúng PE.
@@ -141,7 +141,7 @@ với $r_{last} = \min(8, M - 8(T_M - 1)) - 1$ là hàng hợp lệ cuối của
 
 Mỗi PE làm một phép MAC trong một chu kỳ (Đoạn mã~\ref{lst:sa_pe}). Cờ \sig{first} báo phần tử $k = 0$: PE nạp thẳng tích mới thay vì cộng vào giá trị cũ, nên giữa hai tile không cần chu kỳ xóa. Cờ \sig{last} báo phần tử $k = K-1$: tổng cuối được chốt vào \sig{res}. Nhờ có hai thanh ghi, \sig{res} giữ kết quả cho khối xả trong khi \sig{acc} đã bắt đầu tile tiếp theo. A và B được chuyển sang PE bên phải và PE bên dưới qua \sig{a_dly}, \sig{b_dly}.
 
-\begin{lstlisting}[caption={Datapath của \sig{gemm_pe.sv}},label={lst:sa_pe}]
+\begin{lstlisting}[caption={Datapath của \sig{gemm_pe}},label={lst:sa_pe}]
 assign prod = $signed(i_a) * $signed(i_b);      // INT8 x INT8
 assign sum  = i_first ? prod : (acc + prod);    // INT32 accumulate
 always_comb begin

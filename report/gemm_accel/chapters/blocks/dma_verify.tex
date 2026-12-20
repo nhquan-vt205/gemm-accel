@@ -1,15 +1,15 @@
-\subsection{Kịch bản kiểm thử, kết quả mô phỏng và phân tích waveform}
+\subsection{Kiểm chứng chức năng}
 \label{sec:dma_verify}
 
-\subsubsection{Kiến trúc testbench và SVA checker}
+\subsubsection{Môi trường kiểm chứng}
 
-Môi trường kiểm chứng đơn vị cho khối DMA đặt tại \path{src/tb/unit/dma_engine/tb_gemm_dma_engine.sv}, được xây dựng độc lập theo hướng hộp đen: \textit{golden model} trong testbench không tái sử dụng mã nguồn RTL mà kiểm tra trực tiếp tín hiệu trên ranh giới cổng giao tiếp. Môi trường bao gồm mô hình DRAM dung lượng lớn (\sig{dma_tb_mem}), hai BFM cho AXI4 Read và Write (\sig{dma_tb_axi_rd_bfm}, \sig{dma_tb_axi_wr_bfm}) có khả năng chèn độ trễ ngẫu nhiên trên các kênh \sig{AR/AW/W/B}, tạo \textit{bubble} trên kênh \sig{R} và tiêm lỗi giao thức (\sig{SLVERR}, \sig{DECERR}, \sig{EXOKAY}, \sig{rlast} sớm hoặc muộn), BFM SPM (\sig{dma_tb_spm_bfm}) hỗ trợ mô phỏng cả kịch bản \textit{backpressure} \sig{i_spm_wr_ready = 0}, cùng \textit{scoreboard} tự động kèm vùng \textit{sentinel} nhằm phát hiện bất kỳ lỗi ghi tràn dù chỉ 1 word.
+Testbench unit của DMA kiểm DUT như hộp đen: mô hình tham chiếu không dùng lại RTL mà so tín hiệu trên cổng. Testbench gồm mô hình DRAM; hai BFM AXI4 Read và Write chèn được độ trễ ngẫu nhiên trên \sig{AR/AW/W/B}, khoảng trống trên \sig{R} và lỗi giao thức (\sig{SLVERR}, \sig{DECERR}, \sig{EXOKAY}, \sig{rlast} sớm hoặc muộn); BFM SPM tạo được \sig{i_spm_wr_ready = 0}; và scoreboard có vùng sentinel quanh vùng đích để bắt cả lỗi ghi tràn 1 word.
 
-Hoạt động song hành với \textit{scoreboard} là bộ giám sát giao thức đồng thời \sig{dma_sva_checker.sv} kiểm tra liên tục tại mọi cạnh lên clock. Toàn bộ 19 SVA (11 quy tắc giao thức/định thời cốt lõi và 8 quy tắc giao tiếp nội bộ) cùng 6 \sig{cover property} được tổng hợp trong Bảng~\ref{tab:dma_sva}. Để mã SVA vận hành đồng nhất trên cả trình mô phỏng thương mại và Verilator 5.020 (vốn không hỗ trợ toán tử trễ chuỗi \texttt{\#\#1}/\texttt{\#\#n} trong \sig{property} và tránh gán biến trực tiếp trong nhánh \sig{else}), mọi điều kiện nối tiếp nhiều chu kỳ đều được ánh xạ tương đương qua các biến theo dõi trạng thái 1 chu kỳ trong tệp \path{dma_sva_trackers.svh}.
+Bên cạnh scoreboard, bộ kiểm tra SVA của DMA kiểm giao thức ở mọi cạnh clock: 19 assertion (11 về giao thức AXI và định thời, 8 về giao tiếp với Main FSM và SPM) và 6 \sig{cover property}, liệt kê ở Bảng~\ref{tab:dma_sva}. Verilator 5.020 không hỗ trợ \texttt{\#\#1}/\texttt{\#\#n} trong \sig{property}, nên mọi điều kiện kéo dài nhiều chu kỳ được viết lại bằng biến theo dõi trạng thái của chu kỳ trước; cùng mã SVA chạy được trên cả Verilator và Questa Sim.
 
 \begin{table}[htbp]
 \centering
-\caption{Danh mục SVA và \sig{cover property} trong \sig{dma_sva_checker}}
+\caption{Danh mục SVA và \sig{cover property} trong bộ kiểm tra SVA của DMA}
 \label{tab:dma_sva}
 \begingroup\footnotesize
 \begin{tabular}{@{}L{0.23} L{0.10} L{0.67}@{}}
@@ -28,28 +28,28 @@ Khớp độ dài \& FIFO Credit & 3 SVA & Tổng số beat \sig{W} khớp chín
 \endgroup
 \end{table}
 
-\subsubsection{Tổng hợp kịch bản kiểm thử và functional coverage}
+\subsubsection{Kết quả testcase và functional coverage}
 
-Tập kiểm thử của khối DMA bao gồm 14 \textit{directed test} (\sig{TC_DMA_001} tới \sig{TC_DMA_014}, riêng \sig{TC_DMA_004} chạy quét qua bốn cấu hình tham số \sig{MAX_BURST_BEATS = 16, 4, 1, 256} tạo thành 17 lượt mô phỏng) kết hợp với 3 bộ \textit{constrained-random} (\sig{random_s101}--\sig{random_s103}) do trình sinh mẫu Python tạo với phân bố ép góc cạnh (tăng xác suất địa chỉ sát biên 4~KiB lên 30\%, địa chỉ có bit dấu cao \sig{base[31] = 1} đạt 10\%, kết hợp đa dạng kịch bản nghẽn kênh ghi và lỗi bus). Mỗi bộ vector ngẫu nhiên được mô phỏng qua ba \sig{seed} (\sig{1, 7, 13}), nâng tổng số lượt mô phỏng đầy đủ lên 26 lượt, đi kèm \textit{static lint} và \textit{negative elaboration test}. Mọi lượt trên Verilator 5.020 đều đạt, kết quả ở Bảng~\ref{tab:dma_tc_summary}.
+Bộ testcase của DMA gồm 14 testcase có hướng (\sig{TC_DMA_001} tới \sig{TC_DMA_014}; \sig{TC_DMA_004} chạy với bốn giá trị \sig{MAX_BURST_BEATS = 16, 4, 1, 256}, nên có 17 lượt) và 3 bộ dữ liệu ngẫu nhiên (\sig{random_s101} tới \sig{random_s103}). Bộ ngẫu nhiên được sinh có thiên lệch: 30\,\% địa chỉ sát biên 4~KiB, 10\,\% địa chỉ có \sig{base[31] = 1}, kèm nghẽn kênh ghi và lỗi bus. Mỗi bộ chạy với ba seed (\sig{1, 7, 13}), tổng cộng 26 lượt, cộng thêm lint và một lượt kiểm tra elaboration phải báo lỗi khi tham số sai. Mọi lượt trên Verilator 5.020 đều đạt (Bảng~\ref{tab:dma_tc_summary}).
 
 \begingroup\footnotesize
 \begin{longtable}{@{}L{0.19} L{0.20} L{0.46} L{0.15}@{}}
-\caption{Tổng hợp kịch bản và kết quả kiểm thử \sig{gemm_dma_engine}}
+\caption{Tổng hợp testcase và kết quả kiểm thử \sig{gemm_dma_engine}}
 \label{tab:dma_tc_summary} \\
 \toprule
-\textbf{Kịch bản} & \textbf{Phân hệ kiểm tra} & \textbf{Nội dung và ý đồ kiểm thử chính} & \textbf{Kết quả} \\
+\textbf{Testcase} & \textbf{Chức năng kiểm tra} & \textbf{Nội dung kiểm thử} & \textbf{Kết quả} \\
 \midrule
 \endfirsthead
-\caption[]{Tổng hợp kịch bản và kết quả kiểm thử \sig{gemm_dma_engine} (tiếp theo)} \\
+\caption[]{Tổng hợp testcase và kết quả kiểm thử \sig{gemm_dma_engine} (tiếp theo)} \\
 \toprule
-\textbf{Kịch bản} & \textbf{Phân hệ kiểm tra} & \textbf{Nội dung và ý đồ kiểm thử chính} & \textbf{Kết quả} \\
+\textbf{Testcase} & \textbf{Chức năng kiểm tra} & \textbf{Nội dung kiểm thử} & \textbf{Kết quả} \\
 \midrule
 \endhead
 \bottomrule
 \endfoot
 \sig{TC_DMA_001} & Reset \& Soft Clear & Reset bất đồng bộ ngay lúc kênh đang bận/nghẽn, \sig{i_soft_clr} lúc rảnh và chạy lại lệnh kế tiếp. & PASS (\sig{sva_err=0}) \\
 \sig{TC_DMA_002} & Read cơ bản & Nạp \sig{FETCH}, \sig{LOAD_A}, \sig{LOAD_B}, \sig{LOAD_BIAS} trên 2 bank (liên tục và strided), đảo input ngay sau \sig{start}. & PASS (\sig{sva_err=0}) \\
-\sig{TC_DMA_003} & Write cơ bản & Đẩy \sig{STORE_C} định dạng \sig{INT32} và \sig{INT8} trên 2 bank, kịch bản strided và ma trận cực đại $32\times 32 = 1024$ word. & PASS (\sig{sva_err=0}) \\
+\sig{TC_DMA_003} & Write cơ bản & Đẩy \sig{STORE_C} định dạng \sig{INT32} và \sig{INT8} trên 2 bank, testcase strided và ma trận cực đại $32\times 32 = 1024$ word. & PASS (\sig{sva_err=0}) \\
 \sig{TC_DMA_004} ($\times 4$) & Biên 4~KiB \& Tham số & Cắt burst tại \sig{0x0FFC}/\sig{0x0FC0}/\sig{0x0FF8}, strided qua biên 4~KiB, ma trận $1\times 1$, \sig{FETCH} đa burst với \sig{MAX_BURST_BEATS = 16, 4, 1, 256}. & 4/4 PASS \\
 \sig{TC_DMA_005} & Chuẩn định thời & Xác minh chính xác từng chu kỳ pipeline Read/Write 4 beat, thông lượng 16 beat liên tiếp 0-stall và khoảng nghỉ giữa 2 burst. & PASS (\sig{sva_err=0}) \\
 \sig{TC_DMA_006} & Stall \& Credit & Kéo dài stall trên \sig{AR/AW/W}, thứ tự \textit{W-before-AW}, ép đầy \sig{WFIFO = 4}, bubble kênh \sig{R}, trễ \sig{B}, và \sig{backpressure} \sig{i_spm_wr_ready = 0}. & PASS (\sig{sva_err=0}) \\
@@ -61,12 +61,12 @@ Tập kiểm thử của khối DMA bao gồm 14 \textit{directed test} (\sig{TC
 \sig{TC_DMA_012} & Biên số học \& Chu kỳ & Bước nhảy cực đại \sig{stride=16'hFFFC/8000}, \sig{base[31]=1}, \sig{stride=4*rwords+4}, phát \sig{start} trùng nhịp \sig{done} (0 chu kỳ nghỉ). & PASS (\sig{sva_err=0}) \\
 \sig{TC_DMA_013} & Góc cạnh lỗi/abort & Lỗi rơi đúng beat cuối của burst cuối, \sig{rlast} trễ trên burst 1 beat, \sig{rlast} sớm ở beat 0, lỗi kép và abort ngay lúc \sig{IDLE}/\sig{rlast}. & PASS (\sig{sva_err=0}) \\
 \sig{TC_DMA_014} & Chuỗi pha SoC & Mô phỏng chuỗi lệnh thực tế (\sig{FETCH} $\rightarrow$ \sig{BIAS} $\rightarrow$ \sig{A} $\rightarrow$ \sig{B} chồng \sig{STORE_C}), \sig{AW} trùng chu kỳ \sig{WLAST}, \sig{i_soft_clr} sau lỗi. & PASS (\sig{sva_err=0}) \\
-\sig{random_s101}--\newline \sig{random_s103} ($\times 3$) & Constrained-Random & 3 bộ vector $\times$ 3 \sig{seed} (\sig{1, 7, 13}), ép biên 4~KiB, \sig{stride} lớn, tiêm lỗi, abort và chạy full-duplex liên tục. & 9/9 PASS \\
+\sig{random_s101} tới\newline \sig{random_s103} ($\times 3$) & Ngẫu nhiên có ràng buộc & 3 bộ vector $\times$ 3 \sig{seed} (\sig{1, 7, 13}), ép biên 4~KiB, \sig{stride} lớn, tiêm lỗi, abort và chạy full-duplex liên tục. & 9/9 PASS \\
 Lint \& Neg-Elab & Phân tích tĩnh & \texttt{verilator -{}-lint-only -Wall} đạt 0 cảnh báo; negative elaboration test \sig{MAX_BURST_BEATS = 0} và \sig{257} bị chặn đúng lúc (\sig{rc = 1}). & PASS \\
 \end{longtable}
 \endgroup
 
-Tổng hợp \textit{functional coverage} trên toàn bộ 26 lượt chạy (17 lượt \textit{directed} + 9 lượt \textit{constrained-random}) được trình bày trong Bảng~\ref{tab:dma_cov_summary}, khẳng định tất cả các cơ chế góc cạnh trọng tâm đều đã được kích hoạt thực tế và kiểm chứng sạch 0 lỗi SVA cũng như 0 sai lệch trên \textit{scoreboard}.
+Bảng~\ref{tab:dma_cov_summary} tổng hợp functional coverage của 26 lượt (17 lượt có hướng, 9 lượt ngẫu nhiên). Mọi mục coverage đều được chạm, không assertion nào vi phạm và scoreboard không báo sai lệch.
 
 \begin{table}[htbp]
 \centering
@@ -78,7 +78,7 @@ Tổng hợp \textit{functional coverage} trên toàn bộ 26 lượt chạy (17
 \textbf{Hạng mục coverage} & \textbf{Số lần ghi nhận} & \textbf{Ý nghĩa kiểm chứng} \\
 \midrule
 Cắt burst tại ranh giới 4~KiB (Read / Write) & 61 / 72 lần & Xác nhận \sig{calc_beats} kích hoạt chia burst trên cả hai chiều truyền tải. \\
-Thứ tự handshake \sig{AW} và \sig{WLAST} (\sig{aw==w} / \sig{w<aw}) & 17 / 25 lần & Bao phủ trọn vẹn cả các tình huống \sig{W} hoàn tất cùng hoặc trước \sig{AW}. \\
+Thứ tự handshake \sig{AW} và \sig{WLAST} (\sig{aw==w} / \sig{w<aw}) & 17 / 25 lần & Gặp cả trường hợp \sig{W} hoàn tất cùng hoặc trước \sig{AW}. \\
 Ngưỡng đầy WFIFO (\sig{u_wfifo.cnt = 4}) & 8.068 chu kỳ & Ép liên tục giới hạn Credit 1-bit dưới điều kiện \sig{m_axi_wready = 0}. \\
 Backpressure từ SPM (\sig{i_spm_wr_ready = 0}) & 60 chu kỳ & Xác nhận đóng băng đúng \sig{m_axi_rready} khi cổng ghi SRAM tạm ngừng nhận. \\
 \sig{cover property} trong SVA & 6 / 6 điểm đạt & Toàn bộ các nhánh đồng thời full-duplex và góc cạnh giao thức đều chạm tới. \\
@@ -148,7 +148,7 @@ Burst đọc 16 beat (\sig{u_rd.exp = 16}) nhưng slave chỉ bật \sig{rlast} 
 
 \Needspace{12\baselineskip}
 \paragraph{6) Hai kênh chạy song song, lỗi chỉ ở kênh đọc (\sig{TC_DMA_011}).}
-Slave chèn khoảng chờ ngẫu nhiên trên \sig{awready} và \sig{wready}, nên mốc thời gian của kịch bản này phụ thuộc trình mô phỏng; các mốc dưới đây là của Questa. Ở cạnh 6955~ns, kênh đọc nhận \sig{rresp = 2} (SLVERR) trong lúc kênh ghi đang ở \sig{WR_BURST} (Hình~\ref{fig:dma_wave_conc}). Kênh đọc nhận nốt các beat còn lại tới \sig{rlast}, phát \sig{o_rd_error} ở 7115~ns rồi hạ \sig{o_rd_busy}. Kênh ghi không bị ảnh hưởng: nhận B của burst đầu ở 7145~ns, phát AW của burst thứ hai ở 7165~ns và kết thúc bằng \sig{o_wr_done} ở 7465~ns, \sig{o_wr_error} vẫn bằng 0.
+Slave chèn khoảng chờ ngẫu nhiên trên \sig{awready} và \sig{wready}, nên mốc thời gian của testcase này phụ thuộc trình mô phỏng; các mốc dưới đây là của Questa Sim. Ở cạnh 6955~ns, kênh đọc nhận \sig{rresp = 2} (SLVERR) trong lúc kênh ghi đang ở \sig{WR_BURST} (Hình~\ref{fig:dma_wave_conc}). Kênh đọc nhận nốt các beat còn lại tới \sig{rlast}, phát \sig{o_rd_error} ở 7115~ns rồi hạ \sig{o_rd_busy}. Kênh ghi không bị ảnh hưởng: nhận B của burst đầu ở 7145~ns, phát AW của burst thứ hai ở 7165~ns và kết thúc bằng \sig{o_wr_done} ở 7465~ns, \sig{o_wr_error} vẫn bằng 0.
 
 \begin{figure}[!htbp]
 \centering

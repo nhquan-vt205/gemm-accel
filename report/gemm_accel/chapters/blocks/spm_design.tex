@@ -75,7 +75,7 @@ Mỗi bank chứa A 256 word, B 256 word, C 1024 word và BIAS 32 word. Hai bank
 
 \subsubsection{Sơ đồ khối}
 
-Mã nguồn nằm trong \path{src/rtl/local_sram/} (Hình~\ref{fig:spm_arch}). Mỗi sub-bank là một thực thể của \sig{gemm_spm_ram}: RAM một cổng 32 bit, đọc đồng bộ, viết theo mẫu RAM đọc đồng bộ chuẩn để sau này ánh xạ được vào RAM có sẵn trên FPGA. Bốn module \sig{gemm_spm_a}, \sig{gemm_spm_b}, \sig{gemm_spm_bias}, \sig{gemm_spm_c} là bốn buffer, mỗi module tự tính địa chỉ cục bộ, chọn DMA hay Systolic Array/VPU được đọc ghi từng sub-bank và ghép dữ liệu ra. Module đỉnh chỉ giải mã \sig{i_dw_buf} thành ba tín hiệu ghi cho A, B, BIAS và giữ thanh ghi \sig{o_dr_rvalid}.
+Cấu trúc SPM ở Hình~\ref{fig:spm_arch}. Mỗi sub-bank là một thực thể của \sig{gemm_spm_ram}: RAM một cổng 32 bit, đọc đồng bộ, viết theo mẫu RAM đọc đồng bộ chuẩn để sau này ánh xạ được vào RAM có sẵn trên FPGA. Bốn module \sig{gemm_spm_a}, \sig{gemm_spm_b}, \sig{gemm_spm_bias}, \sig{gemm_spm_c} là bốn buffer, mỗi module tự tính địa chỉ cục bộ, chọn DMA hay Systolic Array/VPU được đọc ghi từng sub-bank và ghép dữ liệu ra. Module đỉnh chỉ giải mã \sig{i_dw_buf} thành ba tín hiệu ghi cho A, B, BIAS và giữ thanh ghi \sig{o_dr_rvalid}.
 
 \begin{figure}[htbp]
 \centering
@@ -184,7 +184,7 @@ Vì $i_0$ và $j_0$ luôn là bội của 8, không lần đọc hay ghi nào ch
 
 Mỗi sub-bank có hai tín hiệu chọn. \sig{dma_sel} bằng 1 khi lệnh DMA rơi vào bank và sub-bank này; \sig{cmp_sel} bằng 1 khi Systolic Array (với A, B) hoặc VPU (với BIAS, C) có lệnh và Main FSM đang giao bank này cho khối đó. RAM được bật khi một trong hai bằng 1; địa chỉ lấy từ DMA nếu \sig{dma_sel = 1}, ngược lại lấy từ Systolic Array hoặc VPU (Đoạn mã~\ref{lst:spm_a}). Mux không cần biết pha nạp hay pha tính, vì bank quyết định bên nào được đọc ghi RAM.
 
-\begin{lstlisting}[caption={Mux cổng và đường dữ liệu ra trong \sig{gemm_spm_a.sv}},label={lst:spm_a}]
+\begin{lstlisting}[caption={Mux cổng và đường dữ liệu ra trong \sig{gemm_spm_a}},label={lst:spm_a}]
 assign dma_addr = {i_dw_addr[7:6], i_dw_addr[2:0]};
 assign cmp_addr = {i_rd_row[4:3], i_rd_k[4:2]};
 ...                                     // inside g_bank[b] / g_sub[s]
@@ -327,7 +327,7 @@ Dung lượng (bit) & 50\,176 & 100\,352 & 50\,176 & 100\,352 \\
 \endgroup
 \end{table}
 
-Hai bank làm mỗi tile nhanh 1,98 lần khi xuất \sig{INT8} và 1,52 lần khi xuất \sig{INT32}, đổi lại dung lượng gấp đôi. Khi xuất \sig{INT8}, thời gian nạp và thời gian tính gần bằng nhau (544 và 535 chu kỳ), nên Systolic Array bận 98\% thời gian. Khi xuất \sig{INT32}, việc xuất 1024 word C trở thành nút cổ chai. Muốn rút ngắn thì phải nới cổng đọc của DMA chứ không phải thêm bank. Kịch bản ping-pong ở mục~\ref{sec:spm_perf} chạy đúng nhịp 544 chu kỳ mỗi pha này, với cả sáu cổng hoạt động.
+Hai bank làm mỗi tile nhanh 1,98 lần khi xuất \sig{INT8} và 1,52 lần khi xuất \sig{INT32}, đổi lại dung lượng gấp đôi. Khi xuất \sig{INT8}, thời gian nạp và thời gian tính gần bằng nhau (544 và 535 chu kỳ), nên Systolic Array bận 98\% thời gian. Khi xuất \sig{INT32}, việc xuất 1024 word C trở thành nút cổ chai. Muốn rút ngắn thì phải nới cổng đọc của DMA chứ không phải thêm bank. Testcase ping-pong ở mục~\ref{sec:spm_perf} chạy đúng nhịp 544 chu kỳ mỗi pha này, với cả sáu cổng hoạt động.
 
 \subsubsection{Độ trễ cố định và chia quyền theo bank}
 
