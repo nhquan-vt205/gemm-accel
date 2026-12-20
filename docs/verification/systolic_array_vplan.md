@@ -89,14 +89,14 @@ The RTL assertions AS-01 … AS-06 and AS-09 also run in every simulation. They 
 
 | TC ID | Checklist | Pass condition | Spec |
 |---|---|---|---|
-| TC_SA_001 | Basic task (8, 8, 4) | Reads at cycles 1 … 4, rows at 14 … 21, `o_pe_done` at 26, `o_busy` in cycles 1 … 26; data = golden | fig 6-1, 6-2 |
-| TC_SA_002 | Cycle counts of table 6-2: (32,32,32), (20,12,8), (8,8,4), (2,4,4), (1,4,4) | `o_pe_done` at 534, 66, 26, 20, 19; every row and read checked | table 6-2, D-06 |
+| TC_SA_001 | Basic task (8, 8, 4) | Reads at cycles 1 … 4, rows at 15 … 22, `o_pe_done` at 27, `o_busy` in cycles 1 … 27; data = golden | fig 6-1, 6-2 |
+| TC_SA_002 | Cycle counts of table 6-2: (32,32,32), (20,12,8), (8,8,4), (2,4,4), (1,4,4) | `o_pe_done` at 535, 67, 27, 21, 20; every row and read checked | table 6-2, D-06 |
 | TC_SA_003 | M, N not multiple of 8: M ∈ {1, 7, 9, 15, 17, 25, 31, 32}, N ∈ {4, 12, 20, 28} | No row for i ≥ M; `o_row_mask[c] = (j0 + c < N)`; all (i, j0) exactly once | sec 4 (D-26) |
 | TC_SA_004 | K range: 4 (I = 8, bubble slots), 8, 12, 16, 28, 32 (I = K) | Read schedule `S_n + k`, no read in bubble slots; tile spacing I = max(K, 8) | sec 4, table 6-1 |
 | TC_SA_005 | INT8 extremes, K = 32: all −128, all 127, −128 × 127, checkerboard | Signed products and INT32 sums equal golden | sec 4 (MAC), par 8-1 |
 | TC_SA_006 | Back-to-back tasks: each `i_pe_start` in the cycle right after `o_pe_done` | Each task is exact; no row or done from one task mixes into the next | par 3-2 |
 | TC_SA_007 | `i_pe_start` while busy: cycle 1, during ISSUE, during drain, and in the `o_pe_done` cycle | Ignored: schedule, rows and done of the running task are unchanged; AS-01 reports each one (4 expected) | par 3-2, AS-01 |
-| TC_SA_008 | `i_soft_clr` at cycle 3 (ISSUE), 20 (ISSUE + first drain), 45 (last-tile drain), 51 (done delay line), 54 (done cycle) of a (16,16,8) task | CHK-CLR. `o_pe_done` count = 0, except 1 for the clear in the done cycle (done is already registered). The next task runs normally | par 7-1 |
+| TC_SA_008 | `i_soft_clr` at cycle 3 (ISSUE), 20 (ISSUE + first drain), 45 (last-tile drain), 51 (done delay line), 55 (done cycle) of a (16,16,8) task | CHK-CLR. `o_pe_done` count = 0, except 1 for the clear in the done cycle (done is already registered). The next task runs normally | par 7-1 |
 | TC_SA_009 | Asynchronous `rst_n` during ISSUE (cycle 20) and during drain (cycle 47) | CHK-RST, CHK-CLR; the next task runs normally | par 7-1 |
 | TC_SA_010 | `i_pe_start` and `i_soft_clr` in the same cycle | Clear wins: no read, row or done, `o_busy` stays 0; the next task runs normally | par 7-1 |
 | TC_SA_011 | Idle after reset; `i_matrix_dim` changes without a start | No activity; the next task runs normally | par 3-2 |

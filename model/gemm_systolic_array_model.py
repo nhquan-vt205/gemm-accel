@@ -22,6 +22,7 @@ def run(A, B, M, N, K, P, L_VPU=0, seed=0, trace=None):
     seq = dict(busy=False, ti=0, tj=0, k=0, cnt=0, tile=0)
     sram_a = None; sram_b = None              # dữ liệu SRAM (đầu ra có thanh ghi, trễ 1)
     ctl_d1 = None                              # (vld_row[P], first, last) trễ 1
+    in_a = None; in_b = None; ctl_d2 = None    # tầng thanh ghi đầu vào của skew (trễ 2)
     skA = [[None]*r for r in range(P)]         # lane r: r tầng
     skB = [[None]*c for c in range(P)]
     pe = [[dict(a=0,v=0,f=0,l=0,b=0,acc=0,res=0) for c in range(P)] for r in range(P)]
@@ -44,11 +45,11 @@ def run(A, B, M, N, K, P, L_VPU=0, seed=0, trace=None):
         # ===== tổ hợp: đầu vào cột 0 / hàng 0 của lưới PE
         def lane_a(r):
             if r == 0:
-                return (sram_a[0] if sram_a else 0,) + ((ctl_d1[0][0], ctl_d1[1], ctl_d1[2]) if ctl_d1 else (0,0,0))
+                return (in_a[0] if in_a else 0,) + ((ctl_d2[0][0], ctl_d2[1], ctl_d2[2]) if ctl_d2 else (0,0,0))
             x = skA[r][-1]
             return x if x else (0,0,0,0)
         def lane_b(c):
-            if c == 0: return sram_b[0] if sram_b else 0
+            if c == 0: return in_b[0] if in_b else 0
             x = skB[c][-1]; return x if x is not None else 0
         # đầu vào từng PE
         ins = [[None]*P for _ in range(P)]
@@ -97,14 +98,16 @@ def run(A, B, M, N, K, P, L_VPU=0, seed=0, trace=None):
                     q['acc'] = s
                     if l: q['res'] = s
                 q['a'],q['v'],q['f'],q['l'],q['b'] = a,v,f,l,b
-        # skew A lane r>=1: tầng 0 nhận (sram_a[r], ctl row r)
+        # skew A lane r>=1: tầng 0 nhận (in_a[r], ctl row r)
         for r in range(1, P):
             st = skA[r]
-            inp = (sram_a[r] if sram_a else 0,) + ((ctl_d1[0][r], ctl_d1[1], ctl_d1[2]) if ctl_d1 else (0,0,0))
+            inp = (in_a[r] if in_a else 0,) + ((ctl_d2[0][r], ctl_d2[1], ctl_d2[2]) if ctl_d2 else (0,0,0))
             skA[r] = [inp] + st[:-1]
         for c in range(1, P):
             st = skB[c]
-            skB[c] = [sram_b[c] if sram_b else 0] + st[:-1]
+            skB[c] = [in_b[c] if in_b else 0] + st[:-1]
+        # tầng đầu vào của skew nhận dữ liệu SRAM và cờ của chu kỳ trước
+        in_a, in_b, ctl_d2 = sram_a, sram_b, ctl_d1
         # SRAM và ctl_d1
         if rd:
             i0, j0, k = rd
@@ -139,7 +142,7 @@ def run(A, B, M, N, K, P, L_VPU=0, seed=0, trace=None):
 
 def predict(M,N,K,P,L):
     I=max(K,P); NT=-(-M//P)*-(-N//P); rl=min(P, M-(-(-M//P)-1)*P)-1
-    return 1+(NT-1)*I+1+K+P+rl+L+1
+    return 1+(NT-1)*I+2+K+P+rl+L+1
 
 if __name__ == '__main__':
   rng=np.random.default_rng(1); bad=0; n=0
