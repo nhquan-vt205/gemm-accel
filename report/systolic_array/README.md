@@ -1,10 +1,10 @@
 # Báo cáo khối Systolic Array (`gemm-accel`)
 
-Thư mục này chứa mã nguồn LaTeX và bản PDF đã biên dịch sẵn của báo cáo kỹ thuật khối `gemm_systolic_array`. Bản PDF (`report.pdf`) có 24 trang:
+Thư mục này chứa mã nguồn LaTeX và bản PDF đã biên dịch sẵn của báo cáo kỹ thuật khối `gemm_systolic_array`. Bản PDF (`report.pdf`) có 18 trang:
 
 - 1 trang bìa;
 - 2 trang mục lục và danh mục (`i`–`ii`);
-- 21 trang nội dung chính (`1`–`21`).
+- 15 trang nội dung chính (`1`–`15`).
 
 Báo cáo dùng cùng mẫu với báo cáo `report/dma_vpu/`.
 
@@ -28,13 +28,12 @@ Có thể dùng `latexmk` thay cho ba lệnh trên, vì `latexmkrc` đã cấu h
 
 ## Ảnh waveform
 
-Có 7 ảnh trong `graphics/waves/*.png`. Cả 7 ảnh đều là ảnh chụp thật cửa sổ Wave của QuestaSim 2021.2, khi chạy các kịch bản `TC_SA_001`, `TC_SA_002`, `TC_SA_004`, `TC_SA_007` và `TC_SA_008` với testbench `tb_gemm_systolic_array`.
+Có 2 ảnh trong `graphics/waves/`: `sa_32_start.png` và `sa_32_end.png`, ảnh chụp thật cửa sổ Wave của QuestaSim 2021.2 ở đầu và cuối lượt tính lát 32×32×32 (job 0 của `TC_SA_002`) với testbench `tb_gemm_systolic_array`. Trong báo cáo, kịch bản chỉ được gọi theo tên mô tả, không ghi mã TC.
 
 ## Nguồn số liệu
 
 Mọi số liệu trong báo cáo lấy từ RTL trong `src/rtl/systolic_array/` và từ log mô phỏng thật trên QuestaSim 2021.2 và Verilator 5.020. Các số liệu đó gồm:
 
-- số chu kỳ COMPUTE;
+- số chu kỳ tính của lát 32×32×32 (535 chu kỳ) đem so với công thức lý thuyết;
 - số lượt kiểm tra;
-- coverage;
-- kết quả cài lỗi.
+- xung nhịp tối đa từ tổng hợp Vivado 2025.2 (Artix-7 `xc7a100tcsg324-1`, ràng buộc 10 ns).
