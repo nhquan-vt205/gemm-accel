@@ -4,7 +4,7 @@
 \section{Yêu cầu chức năng}
 \label{sec:yeu_cau}
 
-Mỗi lần chạy, bộ tăng tốc xử lý một chuỗi descriptor do CPU dựng sẵn trong DRAM, và mỗi descriptor là một job tính $C = A \times B$ với A có kích thước $M \times K$, B có kích thước $K \times N$, cả hai là số nguyên có dấu 8 bit (INT8), còn C tích lũy trên số nguyên có dấu 32 bit (INT32). Một descriptor giới hạn $1 \le M \le 32$ và $N, K \in \{4, 8, \dots, 32\}$. Ma trận lớn hơn được phần mềm chia thành nhiều descriptor theo từng dải 32 hàng, 32 cột hoặc 32 phần tử của chiều K.
+Mỗi lần chạy, bộ tăng tốc xử lý một chuỗi descriptor do CPU dựng sẵn trong DRAM. Mỗi descriptor là một job tính $C = A \times B$, với A có kích thước $M \times K$ và B có kích thước $K \times N$. A và B là số nguyên có dấu 8 bit (INT8), còn C tích lũy trên số nguyên có dấu 32 bit (INT32). Một descriptor giới hạn $1 \le M \le 32$ và $N, K \in \{4, 8, \dots, 32\}$. Ma trận lớn hơn được phần mềm chia thành nhiều descriptor theo từng dải 32 hàng, 32 cột hoặc 32 phần tử của chiều K.
 
 Kết quả ra DRAM ở một trong hai dạng, do bit \sig{POST_EN} của descriptor chọn. Khi \sig{POST_EN = 0}, C được ghi nguyên dạng \sig{INT32}. Khi \sig{POST_EN = 1}, VPU cộng bias theo cột, lượng tử hóa lại về \sig{INT8}, áp ReLU nếu \sig{RELU_EN = 1} rồi kẹp về $[-128, 127]$:
 \begin{align}
@@ -12,7 +12,7 @@ acc &= C[i][j] + bias[j] \pmod{2^{32}}, \nonumber\\
 y &= \left(acc \cdot M_0 + 2^{30+sh}\right) \gg (31 + sh), \label{eq:requant}\\
 Y[i][j] &= \min\!\left(\max\!\left(y', -128\right), 127\right), \quad y' = \begin{cases} \max(y, 0) & \text{nếu } \sig{RELU_EN} = 1 \\ y & \text{nếu không} \end{cases} \nonumber
 \end{align}
-trong đó $M_0$ là hệ số INT32 có dấu và $sh \in [0, 31]$, cả hai lấy từ descriptor. Phép dịch là dịch số học trên 64 bit, nên kết quả làm tròn nửa lên. Kết quả trong DRAM phải khớp từng bit với mô hình tham chiếu Python ở mục~\ref{sec:golden}, áp lần lượt cho từng descriptor theo đúng thứ tự chuỗi, bất kể các pha của những descriptor kế nhau đã chạy chồng nhau tới mức nào.
+trong đó $M_0$ là hệ số INT32 có dấu và $sh \in [0, 31]$, cả hai lấy từ descriptor. Phép dịch là dịch số học trên 64 bit, nên kết quả làm tròn nửa lên. Kết quả trong DRAM phải khớp từng bit với golden model ở mục~\ref{sec:golden} khi chạy lần lượt từng descriptor theo thứ tự chuỗi. Yêu cầu này giữ nguyên dù các pha của những descriptor kế nhau chạy chồng nhau tới mức nào.
 
 CPU không theo dõi từng job. CPU ghi địa chỉ descriptor đầu vào \sig{DESC_PTR}, ghi bit START, rồi đọc \sig{STATUS} theo kiểu polling cho tới khi thấy DONE hoặc ERROR. Thiết kế không có ngắt, không hỗ trợ $C \mathrel{+}= A \times B$, không có bộ nhớ ảo và không cho lập trình một phép GEMM trực tiếp qua thanh ghi.
 
@@ -44,7 +44,7 @@ Burst chưa kết thúc & 1 đọc + 1 ghi & Mỗi kênh DMA giữ tối đa m�
 \endgroup
 \end{table}
 
-Mọi hằng số dùng chung nằm trong \sig{gemm_pkg}: \sig{MAX_DIM}, \sig{VPU_LATENCY}, mã lỗi, offset thanh ghi, mã đích của lệnh đọc DMA và mã định dạng của C. Systolic Array và VPU cùng lấy \sig{VPU_LATENCY} từ gói này, và cả hai kiểm tra giá trị lúc elaboration, vì Systolic Array cần biết độ trễ của VPU để phát \sig{o_pe_done} đúng chu kỳ row segment cuối cùng đã vào buffer C. Toàn bộ thiết kế chạy trên một miền clock \sig{clk}, không có clock gating hay chia clock.
+Mọi hằng số dùng chung nằm trong \sig{gemm_pkg}: \sig{MAX_DIM}, \sig{VPU_LATENCY}, mã lỗi, offset thanh ghi, mã đích của lệnh đọc DMA và mã định dạng của C. Systolic Array và VPU cùng lấy \sig{VPU_LATENCY} từ gói này và cùng kiểm tra giá trị lúc elaboration. Systolic Array cần biết độ trễ của VPU để phát \sig{o_pe_done} đúng chu kỳ row segment cuối cùng đã vào buffer C. Toàn bộ thiết kế chạy trên một miền clock \sig{clk}, không có clock gating hay chia clock.
 
 \section{Giao diện với SoC}
 \label{sec:giao_dien_soc}
@@ -206,7 +206,7 @@ STORE\_C & DMA & Ghi C hoặc Y ra DRAM & Ghi, $M \times N$ hoặc $M \times N/4
 \endgroup
 \end{table}
 
-Mỗi buffer của SPM có hai bank. Engine Tính dùng một bank trong khi engine Đọc nạp job sau vào bank kia, còn engine Ghi đọc C của job trước từ bank C mà engine Tính vừa rời đi. Nhờ vậy, trong cùng một chu kỳ, ba engine có thể đang làm ba job khác nhau. Main FSM chỉ cho một pha bắt đầu khi bank nó cần đã được pha trước giải phóng, và mỗi bank chỉ có một bên đọc ghi trong một chu kỳ, nên mỗi bank chỉ cần RAM một cổng.
+Mỗi buffer của SPM có hai bank. Engine Tính dùng một bank trong khi engine Đọc nạp job sau vào bank kia, còn engine Ghi đọc C của job trước từ bank C mà engine Tính vừa rời đi. Nhờ vậy, trong cùng một chu kỳ, ba engine có thể đang làm ba job khác nhau. Main FSM chỉ cho một pha bắt đầu khi bank nó cần đã được pha trước giải phóng. Trong một chu kỳ, mỗi bank chỉ có một bên đọc ghi, nên mỗi bank chỉ cần RAM một cổng.
 
 \begin{figure}[htbp]
 \centering
@@ -224,11 +224,11 @@ Mỗi buffer của SPM có hai bank. Engine Tính dùng một bank trong khi eng
 \label{fig:phase_overlap}
 \end{figure}
 
-Engine Đọc làm xong mọi pha LOAD của job $d$ rồi mới đọc descriptor $d+1$, nên mỗi descriptor được đọc đúng một lần và theo đúng thứ tự chuỗi. Khi một job lỗi, Main FSM không bắt đầu thêm pha nào của job đó và các job sau, nhưng để các pha đã bắt đầu chạy hết và để các job trước ghi xong kết quả. Nếu nhiều job cùng lỗi, Main FSM giữ lỗi của job có thứ tự nhỏ nhất, ghi địa chỉ descriptor đó vào \sig{ERR_DESC_ADDR}, rồi mới bật ERROR.
+Engine Đọc làm xong mọi pha LOAD của job $d$ rồi mới đọc descriptor $d+1$, nên mỗi descriptor được đọc đúng một lần và theo đúng thứ tự chuỗi. Khi một job lỗi, Main FSM không bắt đầu thêm pha nào của job đó và các job sau. Các pha đã bắt đầu vẫn chạy hết, và các job trước vẫn ghi xong kết quả. Nếu nhiều job cùng lỗi, Main FSM giữ lỗi của job có thứ tự nhỏ nhất, ghi địa chỉ descriptor đó vào \sig{ERR_DESC_ADDR}, rồi mới bật ERROR.
 
 Soft reset dừng tác vụ mà không chạm vào chân reset của flip-flop. Khi CPU ghi SOFT\_RESET, Main FSM ngừng phát lệnh mới, gửi abort tới kênh DMA đang bận, chờ burst đã phát chạy hết, rồi phát xung \sig{soft_clr} một chu kỳ tới mọi khối. Sau xung này, \sig{STATUS} về 0 và tác vụ bị hủy không báo DONE cũng không báo ERROR.
 
 \section{Kết luận chương 4}
 \label{sec:kl_ch4}
 
-Đặc tả đặt ba ràng buộc lên các khối ở chương~\ref{ch:thiet_ke}. Thứ nhất, SPM phải trả dữ liệu đọc sau đúng một chu kỳ ở mọi cổng, vì Systolic Array và VPU chạy theo lịch cố định, không có handshake. Thứ hai, SPM phải cho DMA đọc ghi một bank trong khi Systolic Array và VPU dùng bank kia, để ba engine chạy chồng nhau. Thứ ba, Main FSM phải giữ thứ tự pha trong một job và thứ tự job trong chuỗi, cả khi có lỗi lẫn khi soft reset, vì kết quả cuối phải khớp từng bit với mô hình chạy tuần tự.
+Đặc tả đặt ba ràng buộc lên các khối ở chương~\ref{ch:thiet_ke}. Thứ nhất, SPM phải trả dữ liệu đọc sau đúng một chu kỳ ở mọi cổng, vì Systolic Array và VPU chạy theo lịch cố định, không có handshake. Thứ hai, SPM phải cho DMA đọc ghi một bank trong khi Systolic Array và VPU dùng bank kia, để ba engine chạy chồng nhau. Thứ ba, Main FSM phải giữ thứ tự pha trong một job và thứ tự job trong chuỗi, cả khi có lỗi lẫn khi soft reset. Lý do là kết quả cuối phải khớp từng bit với mô hình chạy tuần tự.

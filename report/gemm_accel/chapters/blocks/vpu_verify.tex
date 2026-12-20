@@ -3,7 +3,7 @@
 
 \subsubsection{Môi trường kiểm chứng}
 
-Testbench unit của VPU có hai lớp assertion: 6 assertion trong \sig{gemm_vpu} và bộ kiểm tra SVA chỉ nối vào cổng của DUT. Bộ kiểm tra ngoài có 13 assertion (6 về giao thức và định thời, 7 về giao tiếp với Systolic Array và SPM) và 7 \sig{cover property}, liệt kê ở Bảng~\ref{tab:vpu_sva}. Verilator 5.020 không hỗ trợ trễ nhiều chu kỳ trong \sig{property}, nên độ trễ 4 chu kỳ được theo dõi bằng thanh ghi dịch \sig{vld_sr}, giống \sig{sva_vld_sr} trong RTL. Scoreboard có mô hình tham chiếu viết bằng SystemVerilog, so từng bit mọi phần tử hợp lệ và kiểm giá trị sentinel ở các cột bị mask hoặc nằm ngoài $(M, N)$ trong mô hình SPM của testbench.
+Testbench unit của VPU có hai lớp assertion: 6 assertion trong \sig{gemm_vpu} và bộ kiểm tra SVA chỉ nối vào cổng của DUT. Bộ kiểm tra ngoài có 13 assertion (6 về giao thức và định thời, 7 về giao tiếp với Systolic Array và SPM) và 7 \sig{cover property}, liệt kê ở Bảng~\ref{tab:vpu_sva}. Verilator 5.020 không hỗ trợ trễ nhiều chu kỳ trong \sig{property}, nên độ trễ 4 chu kỳ được theo dõi bằng thanh ghi dịch \sig{vld_sr}, giống \sig{sva_vld_sr} trong RTL. Scoreboard có mô hình tham chiếu viết bằng SystemVerilog và so từng bit mọi phần tử hợp lệ. Trong mô hình SPM của testbench, scoreboard còn kiểm giá trị sentinel ở các cột bị mask hoặc nằm ngoài $(M, N)$.
 
 \begin{table}[htbp]
 \centering
@@ -53,8 +53,8 @@ Bộ testcase của VPU gồm 10 testcase có hướng (\sig{TC_VPU_001} tới \
 \sig{TC_VPU_008} & Throughput \& drain rate & Phát liên tục 128 row segment không khoảng trống ($32\times 32$), xen kẽ mẫu có khoảng trống, kiểm lịch xả tới \sig{pe_done = D_last+5}. & PASS (\sig{sva_err=0}) \\
 \sig{TC_VPU_009} & Back-to-back jobs & Chuyển chế độ liên hoàn (\sig{1/1} $\rightarrow$ \sig{0} $\rightarrow$ \sig{1/0} $\rightarrow$ \sig{1/1}) không reset ngay chu kỳ $D_{\text{last}}+5$, xác minh không lưu dư bão hòa. & PASS (\sig{sva_err=0}) \\
 \sig{TC_VPU_010} & SV random stress & Ngẫu nhiên hóa nội bộ bằng SystemVerilog, xen kẽ \sig{i_soft_clr}, đổi chế độ, quét mặt nạ và tham số theo \sig{+SEED}. & PASS (\sig{sva_err=0}) \\
-\sig{random_s101} tới\newline \sig{random_s103} ($\times 3$) & Constrained random & 3 bộ vector $\times$ 3 \sig{seed} (\sig{1, 7, 13}), ép biên $M_0, sh$, wrap-around $acc$, xen kẽ soft clear và reset giữa job. & 9/9 PASS \\
-Lint \& Neg-Elab & Phân tích tĩnh & \texttt{verilator -{}-lint-only -Wall} (0 cảnh báo); negative elaboration test \sig{P = 4} và \sig{MUL_STAGES = 2} bị chặn đúng lúc (\sig{rc = 1}). & PASS \\
+\sig{random_s101} to\newline \sig{random_s103} ($\times 3$) & Constrained random & 3 bộ vector $\times$ 3 \sig{seed} (\sig{1, 7, 13}), ép biên $M_0, sh$, wrap-around $acc$, xen kẽ soft clear và reset giữa job. & 9/9 PASS \\
+Lint \& Neg-Elab & Static analysis & \texttt{verilator -{}-lint-only -Wall} (0 cảnh báo); negative elaboration test \sig{P = 4} và \sig{MUL_STAGES = 2} bị chặn đúng lúc (\sig{rc = 1}). & PASS \\
 \end{longtable}
 \endgroup
 

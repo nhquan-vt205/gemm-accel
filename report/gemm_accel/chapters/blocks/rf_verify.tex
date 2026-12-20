@@ -40,7 +40,7 @@ Bảng~\ref{tab:rf_tc_summary} tổng hợp kết quả trên Verilator~5.020 (G
 
 Với mỗi seed dữ liệu từ 101 đến 103, script sinh testcase thực hiện 200 lần chọn thao tác. Mỗi lần nạp trước bộ đếm bằng \sig{PERF_PRE}, chương trình bổ sung một lệnh điều khiển pha, một lệnh kết thúc tác vụ và bốn lần đọc PERF. Ba tệp lần lượt chứa 230, 236 và 218 lệnh.
 
-Mỗi bộ dữ liệu được mô phỏng với ba cấu hình độ trễ của giao diện AXI4-Lite. \sig{SEED = 1} dùng đúng độ trễ có trong tệp. \sig{SEED = 2} và \sig{SEED = 3} thay đổi độ trễ AW, W, AR và thời gian chờ nhận B, R, giữ nguyên dữ liệu và thứ tự lệnh. Cả $18\times5+3\times3=99$ lượt kiểm thử chức năng đều đạt. Ngoài 99 lượt này, 100 bộ dữ liệu với seed 104 đến 203 (500 lần chọn thao tác mỗi bộ) và một bộ với seed 204 (2\,000 lần chọn) cũng được chạy với ba \sig{SEED} 1, 2 và 3. Cả 303 lượt bổ sung đều đạt. Phân tích tĩnh (lint) và kiểm thử đột biến được thống kê riêng.
+Mỗi bộ dữ liệu được mô phỏng với ba cấu hình độ trễ của giao diện AXI4-Lite. \sig{SEED = 1} dùng đúng độ trễ có trong tệp. \sig{SEED = 2} và \sig{SEED = 3} thay đổi độ trễ AW, W, AR và thời gian chờ nhận B, R, giữ nguyên dữ liệu và thứ tự lệnh. Cả $18\times5+3\times3=99$ lượt kiểm thử chức năng đều đạt. Ngoài 99 lượt này còn 101 bộ dữ liệu bổ sung: 100 bộ với seed 104 đến 203, mỗi bộ 500 lần chọn thao tác, và một bộ với seed 204, 2\,000 lần chọn. Mỗi bộ chạy với ba \sig{SEED} 1, 2 và 3. Cả 303 lượt bổ sung đều đạt. Kết quả lint và kiểm thử đột biến nằm ở cuối Bảng~\ref{tab:rf_tc_summary}.
 
 \begingroup\footnotesize
 \begin{longtable}{@{}L{0.17} L{0.18} L{0.51} L{0.14}@{}}
@@ -75,11 +75,11 @@ Mỗi bộ dữ liệu được mô phỏng với ba cấu hình độ trễ c�
 \sig{TC_RF_016} & Throughput & \sig{bready = rready = 1}; ghi 3 chu kỳ mỗi lệnh, đọc 2 chu kỳ mỗi lệnh. & 5/5 PASS \\
 \sig{TC_RF_017} & Address decode & Bit \sig{[31:12]} và \sig{[1:0]} bị bỏ qua cho \sig{CTRL}, \sig{STATUS}, \sig{HW_CONFIG}, \sig{DESC_PTR}. & 5/5 PASS \\
 \sig{TC_RF_018} & Random by \sig{SEED} & 150 thao tác ghi, đọc và tín hiệu giả lập Main FSM; mọi lần đọc khớp mô hình. & 5/5 PASS \\
-\sig{random_s101} tới\newline \sig{random_s103} ($\times 3$) & Constrained random & 3 bộ dữ liệu $\times$ 3 \sig{SEED}; kiểm thêm số xung \sig{o_start_pulse}, \sig{o_soft_req} và giá trị \sig{o_cfg_desc_ptr} sau mỗi lệnh ghi. & 9/9 PASS \\
-Lint & Phân tích tĩnh & \texttt{verilator -{}-lint-only -Wall} trên toàn bộ RTL qua module top, 0 cảnh báo cho \sig{gemm_register_file}. & PASS \\
-Kiểm thử đột biến (testcase có hướng) & Khả năng phát hiện lỗi & 14 biến thể RTL, tắt SVA trong RTL. & 14/14 bị phát hiện \\
-Kiểm thử đột biến (bộ ngẫu nhiên) & Khả năng phát hiện lỗi & 4 biến thể RTL, chạy 3 bộ dữ liệu Python. & 4/4 bị phát hiện \\
-Kiểm thử đột biến (PERF) & Đọc khi BUSY & Ép từng nhánh đọc PERF trả sai khi khối đang bận, chạy \sig{TC_RF_010}. & 4/4 bị phát hiện \\
+\sig{random_s101} to\newline \sig{random_s103} ($\times 3$) & Constrained random & 3 bộ dữ liệu $\times$ 3 \sig{SEED}; kiểm thêm số xung \sig{o_start_pulse}, \sig{o_soft_req} và giá trị \sig{o_cfg_desc_ptr} sau mỗi lệnh ghi. & 9/9 PASS \\
+Lint & Static analysis & \texttt{verilator -{}-lint-only -Wall} trên toàn bộ RTL qua module top, 0 cảnh báo cho \sig{gemm_register_file}. & PASS \\
+Mutation (directed) & Bug detection & 14 biến thể RTL, tắt SVA trong RTL. & 14/14 detected \\
+Mutation (random) & Bug detection & 4 biến thể RTL, chạy 3 bộ dữ liệu Python. & 4/4 detected \\
+Mutation (PERF) & PERF read while BUSY & Ép từng nhánh đọc PERF trả sai khi khối đang bận, chạy \sig{TC_RF_010}. & 4/4 detected \\
 \end{longtable}
 \endgroup
 
@@ -201,4 +201,4 @@ Sau DONE tại 165~ns, CPU đọc được \sig{0xFFFF_FFFF} ở ba bộ đếm 
 \subsection{Nhận xét kết quả}
 \label{sec:rf_results}
 
-Register File đạt 99/99 lượt kiểm thử chức năng. Trong các tình huống đã kiểm tra, địa chỉ của tác vụ hiện tại không đổi khi CPU ghi \sig{DESC_PTR} lúc BUSY, lệnh ghi vẫn đúng khi AW và W đến lệch nhau, và dữ liệu cùng phản hồi AXI4-Lite được giữ đúng khi CPU chưa sẵn sàng nhận. Mục~\ref{sec:v_fsm} kiểm tra tiếp khối này cùng Main FSM RTL.
+Register File đạt 99/99 lượt kiểm thử chức năng. Trong các tình huống đã kiểm tra, CPU ghi \sig{DESC_PTR} lúc BUSY không làm đổi địa chỉ của tác vụ hiện tại. Lệnh ghi vẫn đúng khi AW và W đến lệch nhau. Dữ liệu và phản hồi AXI4-Lite được giữ đúng khi CPU chưa sẵn sàng nhận. Mục~\ref{sec:v_fsm} kiểm tra tiếp khối này cùng Main FSM RTL.

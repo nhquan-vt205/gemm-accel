@@ -42,7 +42,7 @@ Dữ liệu sai & lượt & 0 & 0 / 6794 lượt kiểm tra \\
 \endgroup
 \end{table}
 
-Băng thông lý thuyết là tổng độ rộng của các cổng có lệnh: $64 + 64 + 256$ bit đọc A, B, BIAS, $32 + 32$ bit của DMA, cộng 256 bit ghi C dạng \sig{INT32} hoặc 64 bit dạng \sig{INT8}. Số đo khớp với lý thuyết ở mọi tiêu chí: không có lệnh nào phải chờ, không có lệnh đọc nào trễ hơn 1 chu kỳ, và DMA đổi bank cùng lúc với Systolic Array và VPU mà không làm hỏng dữ liệu của bên nào. Hình~\ref{fig:spm_wave_pp} là đoạn chuyển giữa hai pha.
+Băng thông lý thuyết là tổng độ rộng của các cổng có lệnh: $64 + 64 + 256$ bit đọc A, B, BIAS, $32 + 32$ bit của DMA, cộng 256 bit ghi C dạng \sig{INT32} hoặc 64 bit dạng \sig{INT8}. Số đo khớp với lý thuyết ở mọi tiêu chí. Không có lệnh nào phải chờ, và không có lệnh đọc nào trễ hơn 1 chu kỳ. DMA đổi bank cùng lúc với Systolic Array và VPU mà không làm hỏng dữ liệu của bên nào. Hình~\ref{fig:spm_wave_pp} là đoạn chuyển giữa hai pha.
 
 \Needspace{12\baselineskip}
 \paragraph{Đoạn đổi bank giữa hai pha (chu kỳ 1212 … 1222).}
@@ -62,4 +62,4 @@ Băng thông lý thuyết là tổng độ rộng của các cổng có lệnh: 
 \subsection{Kiểm chứng chức năng}
 \label{sec:spm_verify}
 
-Giá trị kỳ vọng do mô hình chu kỳ Python của khối tính cho từng chu kỳ. Testbench so mọi cổng ra với kỳ vọng ở đúng chu kỳ $t + 1$ sau lệnh đọc, nên lệnh đọc nào trễ khác 1 chu kỳ cũng bị báo lỗi. Một SVA checker kiểm tra thêm các quy tắc giao diện từ bên ngoài, trong đó có quy tắc DMA không cùng chọn một sub-bank với Systolic Array hoặc VPU. Bộ kiểm thử gồm 9 testcase có hướng và 3 testcase ngẫu nhiên. Các testcase phủ ghi đọc từng buffer ở cả hai bank, ghi C dạng \sig{INT32} và \sig{INT8} có mặt nạ, ping-pong hai bank, DMA cố ý chọn cùng sub-bank với Systolic Array hoặc VPU, soft clear và reset giữa chừng. Cả 12 testcase đạt PASS trên Questa Sim 2021.2 và Verilator 5.020, với 55823 lượt kiểm tra mỗi trình mô phỏng. Mười lỗi được cài thử vào RTL, mỗi lần một lỗi, và lỗi nào cũng làm ít nhất một testcase FAIL.
+Giá trị kỳ vọng do mô hình chu kỳ Python của khối tính cho từng chu kỳ. Testbench so mọi cổng ra với kỳ vọng ở đúng chu kỳ $t + 1$ sau lệnh đọc, nên lệnh đọc nào trễ khác 1 chu kỳ cũng bị báo lỗi. Một SVA checker kiểm tra thêm các quy tắc giao diện từ bên ngoài, trong đó có quy tắc DMA không cùng chọn một sub-bank với Systolic Array hoặc VPU. Bộ kiểm thử gồm 9 testcase có hướng và 3 testcase ngẫu nhiên. Các testcase phủ ghi đọc từng buffer ở cả hai bank, ghi C dạng \sig{INT32} và \sig{INT8} có mặt nạ, và ping-pong hai bank. Chúng cũng phủ trường hợp DMA cố ý chọn cùng sub-bank với Systolic Array hoặc VPU, soft clear và reset giữa chừng. Cả 12 testcase đạt PASS trên Questa Sim 2021.2 và Verilator 5.020, với 55823 lượt kiểm tra mỗi trình mô phỏng. Mười lỗi được cài thử vào RTL, mỗi lần một lỗi, và lỗi nào cũng làm ít nhất một testcase FAIL.

@@ -38,7 +38,7 @@ Lớp tích chập cũng đưa được về GEMM bằng phép im2col. Xét đ�
 M = H_o \cdot W_o, \qquad K = C_{in} \cdot R \cdot S, \qquad N = C_{out}.
 \label{eq:im2col}
 \end{equation}
-Các giá trị đầu vào nằm trong vùng chồng nhau của hai cửa sổ kernel bị chép lặp trong A, nên im2col tốn thêm bộ nhớ, nhưng đổi lại mọi lớp đều chạy được trên một bộ nhân ma trận duy nhất. Trong đề tài, im2col do phần mềm trên CPU làm trước khi gọi bộ tăng tốc.
+Giá trị đầu vào nằm trong vùng chồng nhau của hai cửa sổ kernel bị chép lặp trong A, nên im2col tốn thêm bộ nhớ. Đổi lại, mọi lớp đều chạy được trên một bộ nhân ma trận duy nhất. Trong đề tài, im2col do phần mềm trên CPU làm trước khi gọi bộ tăng tốc.
 
 \subsection{Chia tile cho ma trận lớn}
 \label{sub:tile}
@@ -201,7 +201,7 @@ AXI4-Full cho phép một địa chỉ đi kèm một burst nhiều beat. Với 
 
 Chipyard là framework mã nguồn mở để dựng SoC RISC-V~\cite{amid20}, dùng Rocket Chip~\cite{asanovic16} để sinh lõi Rocket, hệ thống bus và bộ điều khiển bộ nhớ. Lõi Rocket chạy tập lệnh RV32IMAC trong cấu hình của đề tài. Một bộ tăng tốc có thể nối vào SoC theo hai cách. Cách thứ nhất là lệnh tùy biến qua giao diện RoCC gắn chặt với lõi, như Gemmini~\cite{genc21}. Cách thứ hai là thiết bị ngoại vi trên bus: CPU đọc ghi thanh ghi qua vùng địa chỉ ánh xạ bộ nhớ (Memory-Mapped I/O - MMIO), còn bộ tăng tốc tự đọc ghi DRAM qua một cổng master của riêng nó.
 
-Đề tài chọn cách thứ hai. Bộ tăng tốc không phụ thuộc vào lõi CPU, và giao diện chỉ là AXI4-Lite cho MMIO cùng AXI4-Full cho DMA, nên có thể kiểm chứng độc lập bằng testbench mà không cần mô hình lõi Rocket. CPU chỉ cần biết địa chỉ thanh ghi; firmware ghi địa chỉ chuỗi descriptor, ghi START rồi đọc \sig{STATUS} cho tới khi xong.
+Đề tài chọn cách thứ hai. Bộ tăng tốc không phụ thuộc vào lõi CPU. Giao diện chỉ gồm AXI4-Lite cho MMIO và AXI4-Full cho DMA, nên testbench kiểm chứng được bộ tăng tốc mà không cần mô hình lõi Rocket. CPU chỉ cần biết địa chỉ thanh ghi; firmware ghi địa chỉ chuỗi descriptor, ghi START rồi đọc \sig{STATUS} cho tới khi xong.
 
 \section{Kết luận chương 2}
 \label{sec:kl_ch2}

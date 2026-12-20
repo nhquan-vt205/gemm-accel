@@ -4,7 +4,7 @@
 \section{Đặt vấn đề}
 \label{sec:dat_van_de}
 
-Phép nhân ma trận tổng quát (General Matrix Multiplication - GEMM) trên số nguyên có dấu 8 bit (INT8) chiếm phần lớn khối lượng tính toán khi suy luận neural network trên các hệ thống nhúng. Một lớp fully-connected nhận $M$ mẫu, mỗi mẫu $K$ đặc trưng, và có $N$ đầu ra cần $M \cdot N \cdot K$ phép nhân cộng (Multiply-Accumulate - MAC); lớp tích chập cũng đưa được về dạng này. Với một lớp $32 \times 32 \times 32$, con số đó là 32\,768 MAC, chưa kể bước cộng bias và đưa kết quả về INT8 cho lớp sau.
+Khi suy luận neural network trên hệ thống nhúng, phần lớn khối lượng tính toán là phép nhân ma trận tổng quát (General Matrix Multiplication - GEMM) trên số nguyên có dấu 8 bit (INT8). Một lớp fully-connected nhận $M$ mẫu, mỗi mẫu $K$ đặc trưng, và có $N$ đầu ra cần $M \cdot N \cdot K$ phép nhân cộng (Multiply-Accumulate - MAC); lớp tích chập cũng đưa được về dạng này. Với một lớp $32 \times 32 \times 32$, con số đó là 32\,768 MAC, chưa kể bước cộng bias và đưa kết quả về INT8 cho lớp sau.
 
 Bộ xử lý RISC-V nhỏ dùng trong hệ thống nhúng, như lõi Rocket~\cite{asanovic16}, thực hiện các MAC này tuần tự: mỗi MAC cần lệnh nạp hai toán hạng, một lệnh nhân, một lệnh cộng, cộng thêm vòng lặp và tính địa chỉ. CPU vì vậy mất nhiều chu kỳ cho mỗi MAC, trong khi phép toán lại rất đều và có thể chạy song song. Bộ tăng tốc chuyên dụng tận dụng tính đều này: nhiều phần tử xử lý cùng tính, dữ liệu được dùng lại trong bộ nhớ nội bộ, còn CPU chỉ cấu hình và chờ kết quả.
 
@@ -41,7 +41,7 @@ Phạm vi của đồ án dừng ở kiểm chứng bằng mô phỏng. Tổng h
 \section{Phương pháp thực hiện}
 \label{sec:phuong_phap}
 
-Công việc đi theo năm bước, Hình~\ref{fig:quy_trinh}. Mỗi lựa chọn thiết kế ảnh hưởng tới nhiều khối được ghi lại trong đặc tả hệ thống, ví dụ độ dài burst mặc định 16 beat hay tầng thanh ghi đầu vào của Systolic Array. Khi một lựa chọn đổi, spec, mô hình Python, RTL và testbench của các khối liên quan được sửa cùng lúc.
+Công việc đi theo năm bước, Hình~\ref{fig:quy_trinh}. Lựa chọn thiết kế nào ảnh hưởng tới nhiều khối đều được ghi trong đặc tả hệ thống. Ví dụ là độ dài burst mặc định 16 beat hay tầng thanh ghi đầu vào của Systolic Array. Khi một lựa chọn đổi, đặc tả, mô hình Python, RTL và testbench của các khối liên quan được sửa cùng lúc.
 
 \begin{figure}[H]
 \centering
@@ -54,7 +54,7 @@ Công việc đi theo năm bước, Hình~\ref{fig:quy_trinh}. Mỗi lựa chọ
   \node[box, right=of s3] (s4) {Testbench\\SVA};
   \node[box, right=of s4] (s5) {Regression\\Questa Sim, Verilator};
   \foreach \a/\b in {s1/s2,s2/s3,s3/s4,s4/s5} \draw[arr] (\a) -- (\b);
-  \draw[arr, dashed] (s5.south) -- ++(0,-0.45) -| node[pos=0.25, below] {sai lệch: sửa spec hoặc RTL, ghi quyết định mới} (s1.south);
+  \draw[arr, dashed] (s5.south) -- ++(0,-0.45) -| node[pos=0.25, below] {sai lệch: sửa đặc tả hoặc RTL, ghi quyết định mới} (s1.south);
 \end{tikzpicture}
 \caption{Quy trình thực hiện}
 \label{fig:quy_trinh}

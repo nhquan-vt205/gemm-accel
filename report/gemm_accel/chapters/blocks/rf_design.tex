@@ -177,7 +177,7 @@ Sau khi nhận AW, khối không nhận địa chỉ ghi mới cho tới khi CPU
 
 Trên đường đọc, khối lưu dữ liệu vào \sig{s_axi_rdata} tại cạnh handshake AR và giữ nguyên đến khi CPU nhận phản hồi R. Trong thời gian này, ARREADY bằng 0. Nếu AR hoàn tất handshake tại đúng cạnh clock mà một lệnh ghi cập nhật chính thanh ghi đó, kênh R trả về giá trị trước khi cập nhật. Trong \sig{TC_RF_012}, tại cạnh 85~ns, \sig{DESC_PTR} nhận \sig{0x2222_2222} còn dữ liệu đọc vẫn là \sig{0x1111_1111}.
 
-Khi CPU gửi yêu cầu liên tục, AW và W đến cùng lúc và CPU luôn sẵn sàng nhận phản hồi, hai lần handshake AW liên tiếp cách nhau ba chu kỳ, còn hai lần handshake AR liên tiếp cách nhau hai chu kỳ. Trong điều kiện này, giao diện có thông lượng một giao dịch ghi mỗi ba chu kỳ và một giao dịch đọc mỗi hai chu kỳ. Độ trễ của từng giao dịch còn phụ thuộc vào độ lệch giữa AW và W và thời gian chờ CPU nhận phản hồi.
+Xét trường hợp CPU gửi yêu cầu liên tục, AW và W đến cùng lúc, và CPU luôn sẵn sàng nhận phản hồi. Khi đó hai lần handshake AW liên tiếp cách nhau ba chu kỳ, còn hai lần handshake AR liên tiếp cách nhau hai chu kỳ. Trong điều kiện này, giao diện có thông lượng một giao dịch ghi mỗi ba chu kỳ và một giao dịch đọc mỗi hai chu kỳ. Độ trễ của từng giao dịch còn phụ thuộc vào độ lệch giữa AW và W và thời gian chờ CPU nhận phản hồi.
 
 \subsubsection{Khối giải mã và trạng thái \sig{gemm_rf_regs}}
 
@@ -211,7 +211,7 @@ Register File chỉ chấp nhận \sig{START} khi \sig{busy_flag = 0} và không
 CPU có thể ghi địa chỉ kế tiếp vào \sig{desc_ptr} trong khi Main FSM tiếp tục dùng \sig{o_cfg_desc_ptr}. Ngoài reset phần cứng, chỉ một lệnh \sig{START} được chấp nhận mới cập nhật địa chỉ đang dùng. Một assertion kiểm tra địa chỉ không thay đổi giữa hai chu kỳ liên tiếp có BUSY bằng 1. Chu kỳ đầu của một tác vụ không thuộc phép so sánh này vì địa chỉ vừa được cập nhật.
 
 \paragraph{Kết thúc tác vụ và soft reset.}
-Xung \sig{i_done_pulse} xóa BUSY và đặt DONE, còn xung \sig{i_err_pulse} xóa BUSY, đặt ERROR và lưu mã lỗi. Hai xung được xử lý trong hai nhánh \sig{if} độc lập, nên thiết kế giả định Main FSM chỉ phát \sig{i_done_pulse} hoặc \sig{i_err_pulse} khi tác vụ đang chạy và không phát cả hai trong cùng một chu kỳ. Khi giả thiết này đúng, tối đa một trong ba cờ BUSY, DONE và ERROR bằng 1. Cả giả thiết lẫn tính chất ba cờ đều có assertion kiểm tra.
+Xung \sig{i_done_pulse} xóa BUSY và đặt DONE, còn xung \sig{i_err_pulse} xóa BUSY, đặt ERROR và lưu mã lỗi. Hai xung được xử lý trong hai nhánh \sig{if} độc lập. Vì vậy thiết kế giả định Main FSM chỉ phát một trong hai xung khi tác vụ đang chạy, và không phát cả hai trong cùng một chu kỳ. Khi giả thiết này đúng, tối đa một trong ba cờ BUSY, DONE và ERROR bằng 1. Cả giả thiết lẫn tính chất ba cờ đều có assertion kiểm tra.
 
 Khi CPU yêu cầu soft reset, Register File phát \sig{o_soft_req}. Nếu lệnh đọc \sig{STATUS} handshake AR khi \sig{i_soft_busy = 1}, dữ liệu trả về là \sig{0x0000_0002}, kể cả khi các cờ bên trong chưa được xóa. Tại cạnh có \sig{i_soft_clr}, khối xóa đồng bộ các cờ, mã lỗi và PERF. Thao tác xóa được ưu tiên hơn \sig{START} và các xung kết thúc tác vụ. Soft reset giữ nguyên \sig{DESC_PTR} và \sig{o_cfg_desc_ptr}.
 

@@ -61,8 +61,8 @@ Bộ testcase của DMA gồm 14 testcase có hướng (\sig{TC_DMA_001} tới \
 \sig{TC_DMA_012} & Arithmetic \& cycle bounds & Bước nhảy cực đại \sig{stride=16'hFFFC/8000}, \sig{base[31]=1}, \sig{stride=4*rwords+4}, phát \sig{start} trùng nhịp \sig{done} (0 chu kỳ nghỉ). & PASS (\sig{sva_err=0}) \\
 \sig{TC_DMA_013} & Error/abort corner cases & Lỗi rơi đúng beat cuối của burst cuối, \sig{rlast} trễ trên burst 1 beat, \sig{rlast} sớm ở beat 0, lỗi kép và abort ngay lúc \sig{IDLE}/\sig{rlast}. & PASS (\sig{sva_err=0}) \\
 \sig{TC_DMA_014} & SoC phase sequence & Mô phỏng chuỗi lệnh thực tế (\sig{FETCH} $\rightarrow$ \sig{BIAS} $\rightarrow$ \sig{A} $\rightarrow$ \sig{B} chồng \sig{STORE_C}), \sig{AW} trùng chu kỳ \sig{WLAST}, \sig{i_soft_clr} sau lỗi. & PASS (\sig{sva_err=0}) \\
-\sig{random_s101} tới\newline \sig{random_s103} ($\times 3$) & Constrained random & 3 bộ vector $\times$ 3 \sig{seed} (\sig{1, 7, 13}), ép biên 4~KiB, \sig{stride} lớn, tiêm lỗi, abort và chạy full-duplex liên tục. & 9/9 PASS \\
-Lint \& Neg-Elab & Phân tích tĩnh & \texttt{verilator -{}-lint-only -Wall} đạt 0 cảnh báo; negative elaboration test \sig{MAX_BURST_BEATS = 0} và \sig{257} bị chặn đúng lúc (\sig{rc = 1}). & PASS \\
+\sig{random_s101} to\newline \sig{random_s103} ($\times 3$) & Constrained random & 3 bộ vector $\times$ 3 \sig{seed} (\sig{1, 7, 13}), ép biên 4~KiB, \sig{stride} lớn, tiêm lỗi, abort và chạy full-duplex liên tục. & 9/9 PASS \\
+Lint \& Neg-Elab & Static analysis & \texttt{verilator -{}-lint-only -Wall} đạt 0 cảnh báo; negative elaboration test \sig{MAX_BURST_BEATS = 0} và \sig{257} bị chặn đúng lúc (\sig{rc = 1}). & PASS \\
 \end{longtable}
 \endgroup
 

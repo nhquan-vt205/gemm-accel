@@ -151,7 +151,7 @@ C, \sig{INT8} & $\{i[4{:}0],\ j_w[2{:}0]\}$ & Byte $e$ = $Y[i][4j_w + e]$ ($Y$: 
 \endgroup
 \end{table}
 
-Mỗi chu kỳ, Systolic Array đọc 8 phần tử của A và 8 phần tử của B, còn VPU đọc 8 hệ số bias và ghi 8 phần tử C, nhưng 8 phần tử đó nằm ở các word khác nhau. Ví dụ, vector A gồm 8 hàng $i_0 \dots i_0 + 7$ của cùng cột $k$, tức 8 word. Bảng~\ref{tab:spm_subbank} cho cách chia sub-bank: bit chọn sub-bank được lấy từ đúng các bit chỉ số thay đổi giữa 8 phần tử được đọc hoặc ghi cùng lúc.
+Mỗi chu kỳ, Systolic Array đọc 8 phần tử của A và 8 phần tử của B, còn VPU đọc 8 hệ số bias và ghi 8 phần tử C. Mỗi nhóm 8 phần tử này nằm ở 8 word khác nhau. Ví dụ, vector A gồm 8 hàng $i_0 \dots i_0 + 7$ của cùng cột $k$, tức 8 word. Bảng~\ref{tab:spm_subbank} cho cách chia sub-bank: bit chọn sub-bank được lấy từ đúng các bit chỉ số thay đổi giữa 8 phần tử được đọc hoặc ghi cùng lúc.
 
 \begin{table}[htbp]
 \centering

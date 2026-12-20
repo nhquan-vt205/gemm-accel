@@ -45,7 +45,7 @@ Các cổng điều khiển của bốn khối dữ liệu trong Hình~\ref{fig:
 
 \sig{gemm_reset_sync} kéo \sig{rst_n_sync} xuống ngay khi \sig{rst_n} xuống, không cần clock, và chỉ nhả sau đúng hai cạnh lên của \sig{clk} kể từ khi \sig{rst_n} lên. Cả sáu khối dùng \sig{rst_n_sync}. Soft reset không đi qua đường này: Main FSM phát xung đồng bộ \sig{soft_clr} một chu kỳ tới năm khối còn lại, và mỗi khối tự xóa trạng thái điều khiển của mình ở cạnh lên cuối chu kỳ đó. Thanh ghi dữ liệu thuần như tổng tích lũy trong PE, nội dung RAM hay thanh ghi đường ống của VPU không có reset, vì mọi đường đọc dữ liệu đều đi kèm một cờ hợp lệ đã được reset.
 
-Các khối nối với nhau theo độ trễ cố định chứ không theo handshake. SPM trả dữ liệu đọc sau đúng một chu kỳ, Systolic Array đẩy ra một row segment mỗi chu kỳ mà không có đường \sig{ready}, và VPU ghi C đúng 4 chu kỳ sau khi nhận. Handshake chỉ có ở hai biên ngoài: AXI4-Lite với CPU và AXI4-Full với DRAM, cùng cổng ghi SPM của kênh đọc DMA. Sáu mục tiếp theo trình bày từng khối theo thứ tự đường dữ liệu: cấu hình, điều khiển, nạp, lưu, tính và hậu xử lý.
+Các khối nối với nhau theo độ trễ cố định chứ không theo handshake. SPM trả dữ liệu đọc sau đúng một chu kỳ. Systolic Array đẩy ra một row segment mỗi chu kỳ mà không có đường \sig{ready}. VPU ghi C đúng 4 chu kỳ sau khi nhận. Handshake chỉ có ở hai giao diện ngoài, AXI4-Lite với CPU và AXI4-Full với DRAM, và ở cổng ghi SPM của kênh đọc DMA.
 
 \section{Khối Register File - \sig{gemm_register_file}}
 \label{sec:rf}

@@ -18,13 +18,13 @@ Tool & Usage \\
 Questa Sim 2021.2 & Chạy mọi testbench unit và top, chụp mọi waveform trong báo cáo \\
 Verilator 5.020 & Regression nhiều seed với \sig{--assert}, lint toàn bộ RTL \\
 Python 3 & Golden model, mô hình chu kỳ, generator testcase, chạy regression và đọc lại kết quả \\
-GNU Make & Một giao diện lệnh chung cho mô phỏng, hồi quy, lint và mở waveform \\
+GNU Make & Một giao diện lệnh chung cho mô phỏng, regression, lint và mở waveform \\
 \bottomrule
 \end{tabular}
 \end{footnotesize}
 \end{table}
 
-Testbench unit của mỗi khối có cùng cách tổ chức, Hình~\ref{fig:tb_arch}. Harness của testbench khởi tạo DUT, driver, các BFM, scoreboard và SVA checker. Testcase không nằm trong harness. Testcase có hướng là một file \sig{tc.sv} gọi API của driver; testcase dữ liệu là thư mục \sig{stim.txt} và \sig{meta.json} do generator Python sinh, được \sig{default_tc/tc.sv} đọc và phát lại. Nhờ vậy một harness chạy được mọi testcase của khối mà không phải biên dịch lại phần kiểm tra.
+Testbench unit của mỗi khối có cùng cách tổ chức, Hình~\ref{fig:tb_arch}. Harness của testbench khởi tạo DUT, driver, các BFM, scoreboard và SVA checker. Testcase không nằm trong harness. Testcase có hướng là một chuỗi lệnh gọi API của driver. Testcase dữ liệu là chuỗi kích thích do generator Python sinh, được một testcase chung đọc và phát lại. Nhờ vậy một harness chạy được mọi testcase của khối mà không phải biên dịch lại phần kiểm tra.
 
 \begin{figure}[H]
 \centering
@@ -92,7 +92,7 @@ Mô hình lập lịch (Main FSM và top) & Thứ tự pha và lệnh DMA của 
 \end{footnotesize}
 \end{table}
 
-Ở cấp top, mô hình lập lịch chạy chuỗi descriptor theo thứ tự tuần tự, đọc A, B, BIAS từ ảnh DRAM, gọi golden model rồi ghi C ngược vào ảnh DRAM. Bộ sinh chuỗi của mô hình tạo chuỗi ngẫu nhiên có stride, REUSE\_B, WAIT\_PREV, phụ thuộc A lấy từ C của job trước, POST\_EN và RELU\_EN. Ảnh DRAM kỳ vọng là kết quả chạy tuần tự, còn RTL chạy ba engine chồng nhau. Hai ảnh khớp từng byte thì việc chồng pha không làm đổi kết quả.
+Ở cấp top, mô hình lập lịch chạy chuỗi descriptor theo thứ tự tuần tự, đọc A, B, BIAS từ ảnh DRAM, gọi golden model rồi ghi C ngược vào ảnh DRAM. Generator của mô hình tạo chuỗi ngẫu nhiên có stride, REUSE\_B, WAIT\_PREV, phụ thuộc A lấy từ C của job trước, POST\_EN và RELU\_EN. Ảnh DRAM kỳ vọng là kết quả chạy tuần tự, còn RTL chạy ba engine chồng nhau. Hai ảnh khớp từng byte thì việc chồng pha không làm đổi kết quả.
 
 Script sinh testcase không ghi đè dữ liệu của testcase đã có, nên dữ liệu dùng cho các kết quả trong báo cáo không bị đổi ngầm.
 
@@ -226,7 +226,7 @@ Mỗi testcase top là dữ liệu thuần, gồm ảnh DRAM trước START, ả
 \sig{TC_TOP_010} & Soft reset & Soft reset giữa chuỗi bốn job $32^3$, một lần sâu trong chuỗi, một lần ngay sau START & BUSY về 0, PERF về 0, giữ \sig{DESC_PTR}, lần chạy lại cho DRAM đúng \\
 \sig{TC_TOP_011} & Repeated start & Cùng một chuỗi khởi động ba lần & Ba lần cùng \sig{DESC_DONE_CNT} và cùng ảnh DRAM, PERF xóa ở mỗi tác vụ \\
 \sig{TC_TOP_012} & M, N, K bounds & Biên kích thước M, N, K trong một chuỗi năm job & Tile cuối thiếu hàng vẫn đúng, không ghi quá vùng C \\
-\sig{random_s101},\newline \sig{s202}, \sig{s303} & Constrained random & Mỗi bộ 7 chuỗi dài 1 \ldots 7 job do bộ sinh chuỗi tạo & Ảnh DRAM khớp mô hình tuần tự, \sig{STATUS} và \sig{DESC_DONE_CNT} đúng \\
+\sig{random_s101},\newline \sig{s202}, \sig{s303} & Constrained random & Mỗi bộ 7 chuỗi dài 1 \ldots 7 job do generator tạo & Ảnh DRAM khớp mô hình tuần tự, \sig{STATUS} và \sig{DESC_DONE_CNT} đúng \\
 \sig{fault_s404}, \sig{s505} & Random AXI faults & Mỗi bộ 7 chuỗi, mỗi chuỗi một lỗi AXI ở job và kênh ngẫu nhiên & Đúng mã lỗi 2, 3 hoặc 4 và địa chỉ descriptor lỗi, job trước vẫn ghi đủ \\
 Burst sweep & Burst configuration sweep & \sig{TC_TOP_002}, \sig{003}, \sig{random_s202}, \sig{fault_s505} với \sig{MAX_BURST_BEATS} $= 1, 4, 64, 256$ và \sig{STALL_LVL} $= 0, 3$ & Kết quả không đổi theo cấu hình, chỉ số chu kỳ đổi \\
 \end{longtable}
@@ -342,7 +342,7 @@ DRAM mô phỏng không có độ trễ thật của DDR hay AXI interconnect v�
 \section{Kết luận chương 6}
 \label{sec:kl_ch6}
 
-Ở cấp unit, 79 testcase có hướng và 20 testcase ngẫu nhiên phủ sáu khối và bộ đồng bộ reset; mọi lượt đều đạt và khớp mô hình chu kỳ ở từng chu kỳ. Ở cấp top, 28 cấu hình testcase đạt trên Questa Sim và 107 lượt đạt trên Verilator, với ảnh DRAM khớp từng byte mô hình tuần tự kể cả khi có lỗi AXI và soft reset. Không assertion nào trong 60 assertion RTL bị vi phạm.
+Ở cấp unit, 79 testcase có hướng và 20 testcase ngẫu nhiên phủ sáu khối và bộ đồng bộ reset; mọi lượt đều đạt và khớp mô hình chu kỳ ở từng chu kỳ. Ở cấp top, 28 cấu hình testcase đạt trên Questa Sim và 107 lượt đạt trên Verilator. Ảnh DRAM khớp từng byte với mô hình tuần tự, kể cả khi có lỗi AXI và soft reset. Không assertion nào trong 60 assertion RTL bị vi phạm.
 
 Mảng $8 \times 8$ đạt 95,7\,\% đỉnh khi chỉ tính COMPUTE, nhưng cả job chỉ đạt 22 tới 37\,\% vì LOAD và STORE chiếm phần lớn thời gian. Chuỗi bốn job nhờ chồng pha nhanh hơn chạy rời 1,60 lần. Hướng cải thiện rõ nhất vì vậy nằm ở băng thông DRAM: cho DMA phát nhiều giao dịch chồng nhau, hoặc dùng lại A và B giữa các tile để giảm lượng đọc.
 

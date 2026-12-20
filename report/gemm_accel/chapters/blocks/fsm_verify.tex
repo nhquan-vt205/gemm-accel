@@ -52,7 +52,7 @@ tra vẫn đang chạy.
 
 \begin{table}[H]
 \centering
-\caption{Kết quả hồi quy Main FSM với Verilator 5.020}
+\caption{Kết quả regression Main FSM với Verilator 5.020}
 \label{tab:fsm_results}
 \begin{footnotesize}
 \begin{tabular}{@{}L{0.44} C{0.21} C{0.17} C{0.18}@{}}
@@ -95,7 +95,7 @@ slot sau lỗi, tăng \sig{DESC_DONE_CNT} khi reset trùng cạnh ghi hoàn tấ
 chỉ giảm bộ đếm bank B khi \sig{R_RB} xảy ra cùng cạnh với \sig{pe_done}.
 Testbench phát hiện cả sáu biến thể. Biến thể cuối chỉ làm sai bộ đếm khi
 thao tác tăng và giảm xảy ra tại cùng một cạnh clock. Nếu bỏ \sig{TC_FSM_015}, trong
-121 lượt hồi quy còn lại chỉ có \sig{random_s303} với seed 2 và 3 phát hiện
+121 lượt regression còn lại chỉ có \sig{random_s303} với seed 2 và 3 phát hiện
 được biến thể này.
 
 

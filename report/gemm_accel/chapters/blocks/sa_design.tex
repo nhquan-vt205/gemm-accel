@@ -160,7 +160,7 @@ Tích \sig{INT8} $\times$ \sig{INT8} có dấu được mở rộng dấu lên 3
 
 \subsubsection{Làm lệch dữ liệu và xả kết quả}
 
-Phần tử $A[i_0 + r][k]$ phải đi qua $c$ PE theo chiều ngang, còn $B[k][j_0 + c]$ đi qua $r$ PE theo chiều dọc, để cùng tới PE$(r, c)$. Vì vậy \sig{gemm_skew} làm trễ lane A thứ $r$ thêm $r$ chu kỳ và lane B thứ $c$ thêm $c$ chu kỳ, tổng cộng $0 + 1 + \dots + 7 = 28$ tầng thanh ghi mỗi phía. Cờ \sig{vld}, \sig{first}, \sig{last} đi cùng lane A. Trước chuỗi trễ, cả 128 bit dữ liệu SPM cùng 10 bit cờ đi qua một tầng thanh ghi đầu vào, và cờ có thêm một tầng căn chỉnh 24 bit để chờ dữ liệu SPM về sau 1 chu kỳ. Tầng đầu vào làm dữ liệu tới PE, row segment ra VPU và \sig{o_pe_done} đều chậm 1 chu kỳ, nhưng cắt đường tổ hợp từ RAM của SPM, qua các mux ra của SPM, vào bộ nhân của PE$(0, 0)$.
+Phần tử $A[i_0 + r][k]$ phải đi qua $c$ PE theo chiều ngang, còn $B[k][j_0 + c]$ đi qua $r$ PE theo chiều dọc, để cùng tới PE$(r, c)$. Vì vậy \sig{gemm_skew} làm trễ lane A thứ $r$ thêm $r$ chu kỳ và lane B thứ $c$ thêm $c$ chu kỳ, tổng cộng $0 + 1 + \dots + 7 = 28$ tầng thanh ghi mỗi phía. Cờ \sig{vld}, \sig{first}, \sig{last} đi cùng lane A. Trước chuỗi trễ, cả 128 bit dữ liệu SPM cùng 10 bit cờ đi qua một tầng thanh ghi đầu vào. Cờ có thêm một tầng căn chỉnh 24 bit để chờ dữ liệu SPM về sau 1 chu kỳ. Tầng đầu vào làm dữ liệu tới PE, row segment ra VPU và \sig{o_pe_done} đều chậm 1 chu kỳ. Đổi lại, nó cắt đường tổ hợp đi từ RAM của SPM, qua các mux ra của SPM, vào bộ nhân của PE$(0, 0)$.
 
 Sau khi cờ \sig{last} của tile đi qua PE$(r, 7)$, hàng $r$ đã có kết quả đầy đủ. Khối xả dùng $\textit{trig}[r] = \textit{east\_vld}[r] \wedge \textit{east\_last}[r]$ để chọn hàng này. Các hàng của một tile xong lần lượt ở các chu kỳ liên tiếp, nên mỗi chu kỳ có nhiều nhất một bit \sig{trig} bằng 1. Bộ chọn hàng vì vậy chỉ là một mux AND-OR 8:1 trên 256 bit, không cần bộ mã hóa ưu tiên. Metadata của tile nằm trong một FIFO hai mục và được lấy ra khi \sig{trig[0] = 1}, tức ở hàng đầu tiên của mỗi tile.
 
@@ -246,13 +246,13 @@ Nạp lại phần tử giữ yên & không & 16 lần nạp khối $8 \times 8$
 \endgroup
 \end{table}
 
-Với WS, mỗi khối $8 \times 8$ của B chỉ đóng góp 8 trong 32 số hạng của một phần tử C. Tile $32 \times 32 \times 32$ có $4 \times 4 = 16$ khối B, nên lưới đẩy ra $16 \times 32 \times 8 = 4096$ tổng riêng phần. Các tổng này phải được cộng dồn ngoài lưới thành 1024 giá trị cuối. Con số khoảng 57 bit của PE WS gồm trọng số 8 bit, một trọng số nạp trước 8 bit để không dừng lưới khi đổi khối, A 8 bit, tổng riêng phần 32 bit và cờ hợp lệ.
+Với WS, mỗi khối $8 \times 8$ của B chỉ đóng góp 8 trong 32 số hạng của một phần tử C. Tile $32 \times 32 \times 32$ có $4 \times 4 = 16$ khối B, nên lưới đẩy ra $16 \times 32 \times 8 = 4096$ tổng riêng phần. Các tổng này phải được cộng dồn ngoài lưới thành 1024 giá trị cuối. Mỗi PE WS cần khoảng 57 bit thanh ghi. Con số này gồm trọng số 8 bit, trọng số nạp trước 8 bit để không dừng lưới khi đổi khối, A 8 bit, tổng riêng phần 32 bit và cờ hợp lệ.
 
 OS phù hợp với thiết kế này vì hai lý do. Thứ nhất, $K \le 32$ trong một tile nên cả tổng tích lũy nằm gọn trong PE, và tổng chỉ rời PE một lần khi đã đủ. Lưu lượng ra khỏi lưới vì thế giảm 4 lần, và không cần bộ cộng dồn ngoài lưới. Thứ hai, VPU cộng bias, lượng tử hóa và ReLU trên tổng cuối, nên nhận thẳng từng row segment từ khối xả mà không phải chờ cộng dồn. Phần phải trả là 64 bit thanh ghi \sig{acc} và \sig{res} trong mỗi PE, tổng cộng 4096 bit cho cả lưới, cùng cổng xả 256 bit.
 
 \subsubsection{Kích thước lưới}
 
-Với cùng vi kiến trúc, tăng $P$ làm số MAC đỉnh tăng theo $P^2$ nhưng phần cố định trong công thức~(\ref{eq:sa_t}) cũng dài ra, và mỗi tile có ít tile hơn để chia phần cố định đó. Thay số 8 trong~(\ref{eq:sa_t}) bằng $P$ và lấy $I = \max(K, P)$, Bảng~\ref{tab:sa_size} cho kết quả với tile 32. RTL hiện chỉ hỗ trợ $P = 8$; các cột còn lại là ngoại suy từ công thức.
+Với cùng vi kiến trúc, tăng $P$ làm số MAC đỉnh tăng theo $P^2$. Tuy vậy, phần cố định trong công thức~(\ref{eq:sa_t}) cũng dài ra, và tile 32 chia được thành ít khối $P \times P$ hơn để bù phần cố định đó. Thay số 8 trong~(\ref{eq:sa_t}) bằng $P$ và lấy $I = \max(K, P)$, Bảng~\ref{tab:sa_size} cho kết quả với tile 32. RTL hiện chỉ hỗ trợ $P = 8$; các cột còn lại là ngoại suy từ công thức.
 
 \begin{table}[htbp]
 \centering
@@ -284,7 +284,7 @@ Cổng xả sang VPU (bit) & 128 & 256 & 512 \\
 
 Phương án phổ biến khi ghép các khối là dùng handshake valid/ready: khối nhận báo chưa sẵn sàng thì khối gửi dừng lại. Với một systolic array, dừng nghĩa là mọi thanh ghi dữ liệu của lưới, chuỗi skew và khối xả cùng giữ nguyên trong chu kỳ đó. Riêng lưới và \sig{gemm_skew} đã có khoảng 6000 bit thanh ghi. Tín hiệu stall vì thế phải được tính từ \sig{ready} của VPU rồi tới khoảng 6000 đích trong cùng một chu kỳ, và mỗi thanh ghi cần thêm một đầu vào cho phép. Đây chính là loại đường tỏa rộng mà systolic array tránh được ở đường dữ liệu.
 
-Thiết kế không dùng handshake vì ở đây handshake không làm tăng hiệu năng. SPM luôn trả dữ liệu sau đúng 1 chu kỳ, còn VPU nhận một row segment mỗi chu kỳ, nên không có lúc nào phải dừng. Lịch cố định còn cho phép tính trước chu kỳ của mọi lần đọc SPM, mọi row segment ra VPU và \sig{o_pe_done} bằng công thức~(\ref{eq:sa_t}), và chính công thức này được dùng để so với phần cứng ở mục~\ref{sec:sa_perf}. Điều kiện đi kèm là SPM và VPU phải giữ đúng độ trễ cố định, và Main FSM phải giao bank SPM sao cho không có xung đột.
+Thiết kế không dùng handshake vì ở đây handshake không làm tăng hiệu năng. SPM luôn trả dữ liệu sau đúng 1 chu kỳ, còn VPU nhận một row segment mỗi chu kỳ, nên không có lúc nào phải dừng. Lịch cố định còn cho phép tính trước chu kỳ của mọi lần đọc SPM, mọi row segment ra VPU và \sig{o_pe_done} bằng công thức~(\ref{eq:sa_t}). Mục~\ref{sec:sa_perf} dùng chính công thức này để so với phần cứng. Điều kiện đi kèm là SPM và VPU phải giữ đúng độ trễ cố định, và Main FSM phải giao bank SPM sao cho không có xung đột.
 
 Lịch cố định cũng là lý do mỗi tile chiếm ít nhất 8 chu kỳ. Khi $K = 4$, một nửa số chu kỳ đọc bị bỏ trống. Theo công thức~(\ref{eq:sa_t}), tile $(32, 32, 4)$ mất $15 \cdot 8 + 4 + 23 = 147$ chu kỳ, trong khi nếu mỗi tile chỉ chiếm 4 chu kỳ thì chỉ cần $15 \cdot 4 + 4 + 23 = 87$ chu kỳ. Bỏ khoảng trống này cần thêm một tầng thanh ghi kết quả và một cổng xả thứ hai. Trong khi đó chỉ có $K = 4$ chịu thiệt, nên thiết kế chấp nhận khoảng trống.
 
