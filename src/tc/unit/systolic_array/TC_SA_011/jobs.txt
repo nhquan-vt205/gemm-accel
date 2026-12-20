@@ -1,0 +1,2 @@
+# j M N K done_cycle n_rows gap clr_cycle
+0 8 8 4 27 8 0 -1

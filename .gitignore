@@ -42,3 +42,5 @@ __pycache__/
 *.swp
 # cache Inkscape khi build LaTeX có SVG
 docs/**/latex/svg-inkscape/
+# ---- local Claude context (không commit) ----
+memory_bank/

@@ -480,13 +480,13 @@ Bảng dưới là số liệu của các module khác mà FSM phải tính đ�
 FETCH & 16 beat \\\hline
 LOAD\_A & 32 × 8 = 256 beat \\\hline
 LOAD\_B & 32 × 8 = 256 beat \\\hline
-COMPUTE & 534 chu kỳ = 5,34 µs \\\hline
+COMPUTE & 535 chu kỳ = 5,35 µs \\\hline
 STORE\_C & 32 × 32 = 1024 beat \\\hline
 Đỉnh array (tham khảo) & 64 MAC/chu kỳ × 100 MHz = 6,4 GMAC/s \\\hline
 \end{spectable}
 
 \begin{notebox}[Quyết định baseline D-06 và D-25]
-COMPUTE\_CYCLES = (NT − 1)·max(K, P) + K + P + r\_last + LAT + 3, với r\_last = (số hàng hợp lệ của tile cuối) − 1 và LAT = 4. Với M = N = K = 32: 15·32 + 32 + 8 + 7 + 4 + 3 = 534 chu kỳ. Số liệu thời gian nạp và ghi do người soạn baseline tính từ hai nguồn, ở mức 1 beat/chu kỳ và bỏ qua overhead burst. FETCH + nạp + ghi = 1552 beat ≈ 15,52 µs cho một descriptor chạy đơn lẻ, lớn hơn COMPUTE. Kênh đọc và kênh ghi AXI độc lập, nên khi chạy chồng với ping-pong thời gian mỗi descriptor tiến tới max(FETCH + nạp, tính, ghi) = max(528, 534, 1024) chu kỳ ≈ thời gian ghi: tác vụ 32³ bị giới hạn bởi kênh ghi AXI 32 bit, không bởi array.
+COMPUTE\_CYCLES = (NT − 1)·max(K, P) + K + P + r\_last + LAT + 4, với r\_last = (số hàng hợp lệ của tile cuối) − 1 và LAT = 4. Với M = N = K = 32: 15·32 + 32 + 8 + 7 + 4 + 4 = 535 chu kỳ (D-37). Số liệu thời gian nạp và ghi do người soạn baseline tính từ hai nguồn, ở mức 1 beat/chu kỳ và bỏ qua overhead burst. FETCH + nạp + ghi = 1552 beat ≈ 15,52 µs cho một descriptor chạy đơn lẻ, lớn hơn COMPUTE. Kênh đọc và kênh ghi AXI độc lập, nên khi chạy chồng với ping-pong thời gian mỗi descriptor tiến tới max(FETCH + nạp, tính, ghi) = max(528, 535, 1024) chu kỳ ≈ thời gian ghi: tác vụ 32³ bị giới hạn bởi kênh ghi AXI 32 bit, không bởi array.
 \end{notebox}
 
 \begin{figure}[H]
@@ -548,7 +548,7 @@ AS-15 & T\_IDLE → engine Đọc ở R\_IDLE ∧ engine Tính ở C\_IDLE ∧ e
 \item Lỗi AXI tiêm ở FETCH, LOAD\_*, STORE\_C cho mã 4, 2, 3 tương ứng
 \item Soft reset ở T\_IDLE, ở T\_RUN khi kênh đọc bận, khi kênh ghi bận, khi COMPUTE đang chạy: sau \sig{o_soft_clr}, STATUS = 0, \sig{DESC_PTR} giữ nguyên, không DONE, không ERROR
 \item Hai tác vụ liên tiếp: tác vụ 1 kết thúc ERROR khi slot hoặc C\_HAND còn giữ job idx ≥ f, tác vụ 2 chạy chuỗi hợp lệ: tác vụ 2 DONE, không có ghi nào vào \sig{C_ADDR} của tác vụ 1 sau lỗi; tương tự sau tác vụ DONE (D-34)
-\item Mô hình COMPUTE: \sig{i_pe_done} cách \sig{o_pe_start} đúng COMPUTE\_CYCLES (534 chu kỳ với 32³)
+\item Mô hình COMPUTE: \sig{i_pe_done} cách \sig{o_pe_start} đúng COMPUTE\_CYCLES (535 chu kỳ với 32³)
 \end{itemize}
 
 \Needspace{10\baselineskip}

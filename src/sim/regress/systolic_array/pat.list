@@ -1,1 +1,14 @@
+# Directed tests, matched to docs/verification/systolic_array_vplan.md
 # <TB> <TC relative to src/tc> [NAME=value ...]
+tb_gemm_systolic_array unit/systolic_array/TC_SA_001
+tb_gemm_systolic_array unit/systolic_array/TC_SA_002
+tb_gemm_systolic_array unit/systolic_array/TC_SA_003
+tb_gemm_systolic_array unit/systolic_array/TC_SA_004
+tb_gemm_systolic_array unit/systolic_array/TC_SA_005
+tb_gemm_systolic_array unit/systolic_array/TC_SA_006
+# AS-01 fires on purpose; Verilator would stop on the first assertion error without this
+tb_gemm_systolic_array unit/systolic_array/TC_SA_007 PLUSARGS=+verilator+error+limit+100
+tb_gemm_systolic_array unit/systolic_array/TC_SA_008
+tb_gemm_systolic_array unit/systolic_array/TC_SA_009
+tb_gemm_systolic_array unit/systolic_array/TC_SA_010
+tb_gemm_systolic_array unit/systolic_array/TC_SA_011

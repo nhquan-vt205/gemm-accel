@@ -1,0 +1,23 @@
+{
+  "tc": "TC_SA_011",
+  "data_seed": 1011,
+  "kind": "directed",
+  "format_version": 1,
+  "P": 8,
+  "L_VPU": 4,
+  "generator": "model/gen/gen_systolic_array_tc.py",
+  "model": "model/gemm_systolic_array_model.py",
+  "golden": "model/gemm_golden.py",
+  "jobs": [
+    {
+      "M": 8,
+      "N": 8,
+      "K": 4,
+      "fill": "rand",
+      "gap": 0,
+      "clr": -1,
+      "seed": 101100,
+      "done": 27
+    }
+  ]
+}

@@ -1,1 +1,12 @@
+# Directed tests, matched to docs/verification/local_sram_vplan.md
 # <TB> <TC relative to src/tc> [NAME=value ...]
+tb_gemm_local_sram unit/local_sram/TC_SPM_001
+tb_gemm_local_sram unit/local_sram/TC_SPM_002
+tb_gemm_local_sram unit/local_sram/TC_SPM_003
+tb_gemm_local_sram unit/local_sram/TC_SPM_004
+tb_gemm_local_sram unit/local_sram/TC_SPM_005
+tb_gemm_local_sram unit/local_sram/TC_SPM_006
+tb_gemm_local_sram unit/local_sram/TC_SPM_007
+# RTL AS-02 fires on purpose; Verilator would stop on the first assertion error without this
+tb_gemm_local_sram unit/local_sram/TC_SPM_008 PLUSARGS=+verilator+error+limit+100
+tb_gemm_local_sram unit/local_sram/TC_SPM_009

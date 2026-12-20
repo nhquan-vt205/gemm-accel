@@ -1,0 +1,12 @@
+{
+  "tc": "TC_SPM_009",
+  "kind": "directed",
+  "data_seed": 2009,
+  "format_version": 1,
+  "generator": "model/gen/gen_local_sram_tc.py",
+  "model": "model/gemm_sram_model.py",
+  "cycles": 616,
+  "xc_cycles": 0,
+  "clr_cycles": 9,
+  "rst_cycles": 4
+}

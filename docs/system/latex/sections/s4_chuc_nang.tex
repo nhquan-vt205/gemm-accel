@@ -178,7 +178,7 @@ STORE\_C (INT32) & 32 hàng × 32 word = 1024 word & 10,24 µs \\\hline
 
 Tổng beat AXI & 1552 beat & 15,52 µs \\\hline
 
-COMPUTE & 534 chu kỳ & 5,34 µs \\\hline
+COMPUTE & 535 chu kỳ & 5,35 µs \\\hline
 
 Đỉnh tính toán của array & 64 MAC/chu kỳ & 6,4 GMAC/s (12,8 GOP/s) \\\hline
 
@@ -188,12 +188,12 @@ COMPUTE & 534 chu kỳ & 5,34 µs \\\hline
 Hai nguồn đưa các số liệu thành phần nhưng không nguồn nào tổng hợp thành bức tranh thông lượng;
 baseline tính và chốt bảng~\ref{tab:3-8} từ các số liệu đó. Kết luận dùng cho thiết kế:
 với M = N = K = 32 và \sig{POST_EN} = 0, tác vụ \textbf{bị giới hạn bởi băng thông AXI 32 bit}
-chứ không bởi array (534 chu kỳ ≈ 5,34 µs): một descriptor chạy đơn lẻ cần 1552 beat ≈ 15,52 µs;
+chứ không bởi array (535 chu kỳ ≈ 5,35 µs): một descriptor chạy đơn lẻ cần 1552 beat ≈ 15,52 µs;
 khi chạy chồng, kênh đọc (528 beat) và kênh ghi (1024 beat) hoạt động song song nên khâu chậm nhất
 là STORE\_C (≈ 10,24 µs). Vì vậy scratchpad ping-pong che
 được toàn bộ thời gian COMPUTE, và thời gian mỗi descriptor tiến tới $\max(\text{nạp}, \text{tính},
 \text{ghi}) \approx$ thời gian STORE\_C. Hệ quả thiết kế: không cần làm array nhanh hơn; cải thiện
 thông lượng phải đến từ độ rộng bus AXI hoặc từ \sig{POST_EN} = 1 (STORE\_C giảm bốn lần, còn
 256 word). Với \sig{POST_EN} = 1, tổng beat là 16 + 32 + 256 + 256 + 256 = 816, tức 8,16 µs, và
-COMPUTE (5,34 µs) bắt đầu trở thành đáng kể.
+COMPUTE (5,35 µs) bắt đầu trở thành đáng kể.
 \end{notebox}

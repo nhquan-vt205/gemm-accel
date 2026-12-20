@@ -1,0 +1,26 @@
+\section*{Lời mở đầu}
+\addcontentsline{toc}{section}{Lời mở đầu}
+
+Phép nhân ma trận tổng quát (\textit{General Matrix Multiplication} - GEMM) trên số nguyên có dấu 8 bit (\texttt{INT8}) chiếm phần lớn khối lượng tính toán khi suy luận neural network trên các hệ thống nhúng. Bộ tăng tốc \texttt{gemm\_accel} thực hiện phép tính này như một thiết bị ngoại vi của SoC Chipyard: CPU cấu hình qua giao diện \textit{AXI4-Lite Slave}, còn dữ liệu ma trận được đọc và ghi trực tiếp với DRAM qua giao diện \textit{AXI4-Full Master}.
+
+Bộ tăng tốc gồm sáu khối chức năng:
+\begin{itemize}
+  \item Khối thanh ghi: nhận cấu hình và báo trạng thái cho CPU qua \textit{AXI4-Lite}.
+  \item Main FSM: đọc chuỗi \textit{job descriptor}, chia bài toán thành các tile có kích thước tối đa $32 \times 32$ và điều phối ba pha nạp, tính, xuất.
+  \item Khối DMA: chuyển ma trận A, B và hệ số \textit{bias} từ DRAM vào bộ nhớ đệm, và chuyển kết quả từ bộ nhớ đệm ra DRAM.
+  \item Scratchpad Memory (SPM): các buffer A, B, C hai bank (\textit{ping-pong}) và buffer BIAS.
+  \item Systolic Array: lưới $8 \times 8$ phần tử xử lý, nhân \texttt{INT8} và cộng dồn \texttt{INT32}.
+  \item VPU: cộng \textit{bias}, áp dụng \textit{ReLU} và lượng tử hóa lại về \texttt{INT8} trên từng hàng kết quả trước khi ghi vào buffer C.
+\end{itemize}
+
+Nhờ cấu trúc hai bank, trong khi Systolic Array tính trên một bank thì DMA nạp tile kế tiếp vào bank còn lại và xuất kết quả của tile trước, nên thời gian DMA đọc ghi DRAM được che bởi thời gian tính.
+
+Báo cáo này trình bày khối Systolic Array (\texttt{gemm\_systolic\_array}) ở Chương~\ref{chap:sa}, gồm:
+\begin{itemize}
+  \item chức năng, giao diện và kiến trúc của khối, cùng chu kỳ đọc, tính và xuất kết quả;
+  \item phân tích các lựa chọn thiết kế so với phương án thay thế về hiệu năng, diện tích, năng lượng và timing;
+  \item so sánh lý thuyết với số đo trên RTL ở tile $32 \times 32 \times 32$, và xung nhịp tối đa sau tổng hợp so với mục tiêu 100 MHz;
+  \item tóm tắt kết quả kiểm chứng chức năng.
+\end{itemize}
+
+Toàn bộ kịch bản được chạy trên hai trình mô phỏng, QuestaSim 2021.2 và Verilator 5.020. Các hình \textit{waveform} trong báo cáo là ảnh chụp cửa sổ Wave của QuestaSim. Số liệu tổng hợp lấy từ Vivado 2025.2 với FPGA Artix-7 \texttt{xc7a100tcsg324-1}.

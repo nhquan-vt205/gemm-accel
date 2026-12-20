@@ -1,0 +1,113 @@
+{
+  "tc": "random_s103",
+  "data_seed": 103,
+  "kind": "random",
+  "format_version": 1,
+  "P": 8,
+  "L_VPU": 4,
+  "generator": "model/gen/gen_systolic_array_tc.py",
+  "model": "model/gemm_systolic_array_model.py",
+  "golden": "model/gemm_golden.py",
+  "jobs": [
+    {
+      "M": 30,
+      "N": 16,
+      "K": 8,
+      "fill": "rand",
+      "gap": 3,
+      "clr": -1,
+      "seed": 103000,
+      "done": 85
+    },
+    {
+      "M": 25,
+      "N": 32,
+      "K": 24,
+      "fill": "rand",
+      "gap": 7,
+      "clr": 43,
+      "seed": 103001,
+      "done": 400
+    },
+    {
+      "M": 9,
+      "N": 16,
+      "K": 4,
+      "fill": "rand",
+      "gap": 0,
+      "clr": -1,
+      "seed": 103002,
+      "done": 44
+    },
+    {
+      "M": 7,
+      "N": 12,
+      "K": 20,
+      "fill": "rand",
+      "gap": 0,
+      "clr": -1,
+      "seed": 103003,
+      "done": 62
+    },
+    {
+      "M": 27,
+      "N": 16,
+      "K": 16,
+      "fill": "rand",
+      "gap": 0,
+      "clr": -1,
+      "seed": 103004,
+      "done": 146
+    },
+    {
+      "M": 14,
+      "N": 32,
+      "K": 20,
+      "fill": "rand",
+      "gap": 7,
+      "clr": -1,
+      "seed": 103005,
+      "done": 181
+    },
+    {
+      "M": 14,
+      "N": 32,
+      "K": 16,
+      "fill": "rand",
+      "gap": 7,
+      "clr": -1,
+      "seed": 103006,
+      "done": 149
+    },
+    {
+      "M": 3,
+      "N": 32,
+      "K": 12,
+      "fill": "rand",
+      "gap": 0,
+      "clr": -1,
+      "seed": 103007,
+      "done": 66
+    },
+    {
+      "M": 17,
+      "N": 8,
+      "K": 32,
+      "fill": "rand",
+      "gap": 1,
+      "clr": 105,
+      "seed": 103008,
+      "done": 112
+    },
+    {
+      "M": 6,
+      "N": 20,
+      "K": 32,
+      "fill": "rand",
+      "gap": 7,
+      "clr": -1,
+      "seed": 103009,
+      "done": 117
+    }
+  ]
+}
