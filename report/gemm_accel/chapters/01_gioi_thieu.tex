@@ -1,0 +1,68 @@
+\chapter{Giới thiệu đề tài}
+\label{ch:gioi_thieu}
+
+\section{Đặt vấn đề}
+\label{sec:dat_van_de}
+
+Phép nhân ma trận tổng quát (General Matrix Multiplication - GEMM) trên số nguyên có dấu 8 bit (INT8) chiếm phần lớn khối lượng tính toán khi suy luận neural network trên các hệ thống nhúng. Một lớp fully-connected nhận $M$ mẫu, mỗi mẫu $K$ đặc trưng, và có $N$ đầu ra cần $M \cdot N \cdot K$ phép nhân cộng (Multiply-Accumulate - MAC); lớp tích chập cũng đưa được về dạng này. Với một lớp $32 \times 32 \times 32$, con số đó là 32\,768 MAC, chưa kể bước cộng bias và đưa kết quả về INT8 cho lớp sau.
+
+Bộ xử lý RISC-V nhỏ dùng trong hệ thống nhúng, như lõi Rocket~\cite{asanovic16}, thực hiện các MAC này tuần tự: mỗi MAC cần lệnh nạp hai toán hạng, một lệnh nhân, một lệnh cộng, cộng thêm vòng lặp và tính địa chỉ. CPU vì vậy mất nhiều chu kỳ cho mỗi MAC, trong khi phép toán lại rất đều và có thể chạy song song. Bộ tăng tốc chuyên dụng tận dụng tính đều này: nhiều phần tử xử lý cùng tính, dữ liệu được dùng lại trong bộ nhớ nội bộ, còn CPU chỉ cấu hình và chờ kết quả.
+
+\section{Giải pháp đề xuất}
+\label{sec:giai_phap}
+
+Đề tài thiết kế bộ tăng tốc \sig{gemm_accel} cho phép tính $Y = \mathrm{requant}(A \cdot B + \mathrm{bias})$ với A, B kiểu INT8, tổng tích lũy INT32 và đầu ra INT8 hoặc INT32. Bộ tăng tốc là thiết bị ngoại vi của SoC Chipyard~\cite{amid20}: CPU cấu hình qua giao diện AXI4-Lite Slave, còn bộ tăng tốc đọc và ghi dữ liệu ma trận trực tiếp với DRAM qua giao diện AXI4-Full Master. Bộ tăng tốc gồm sáu khối:
+
+\begin{itemize}
+  \item Register File: nhận cấu hình và báo trạng thái cho CPU qua AXI4-Lite, đếm số chu kỳ của từng pha.
+  \item Main FSM: đọc chuỗi job descriptor trong DRAM và điều phối ba pha LOAD, COMPUTE, STORE của từng job.
+  \item DMA Engine: chuyển A, B, BIAS từ DRAM vào bộ nhớ nội bộ và chuyển C từ bộ nhớ nội bộ ra DRAM bằng burst AXI4.
+  \item Scratchpad Memory (SPM): các buffer A, B, C hai bank ping-pong và buffer BIAS, trả dữ liệu đọc sau đúng một chu kỳ.
+  \item Systolic Array: lưới $8 \times 8$ phần tử xử lý (Processing Element - PE) theo dataflow output-stationary, nhân INT8 và cộng dồn INT32.
+  \item Vector Post-Processing Unit (VPU): cộng bias, requantization, ReLU và kẹp về INT8 trên từng row segment trước khi ghi vào buffer C.
+\end{itemize}
+
+Nhờ SPM có hai bank, Systolic Array tính job hiện tại trên một bank trong khi DMA nạp job kế tiếp vào bank kia và ghi kết quả của job trước ra DRAM. CPU chỉ cần ghi địa chỉ descriptor đầu chuỗi và một bit START; cả chuỗi job chạy mà không cần CPU can thiệp.
+
+\section{Mục tiêu và phạm vi}
+\label{sec:muc_tieu}
+
+Đề tài đặt bốn mục tiêu:
+
+\begin{enumerate}
+  \item Viết đặc tả hệ thống và đặc tả từng khối: giao diện, bản đồ thanh ghi, định dạng descriptor, mã lỗi và độ trễ cố định giữa các khối.
+  \item Hiện thực RTL SystemVerilog cho sáu khối và khối top \sig{gemm_accel_top}, cùng mô hình Python cho kết quả số học và lịch chu kỳ của từng khối.
+  \item Kiểm chứng bằng mô phỏng ở cấp unit và cấp top: kết quả phải khớp từng bit với golden model, kể cả khi có lỗi AXI và soft reset.
+  \item Đo số chu kỳ của từng pha, tỉ lệ sử dụng PE và mức lợi khi các pha chạy chồng nhau.
+\end{enumerate}
+
+Phạm vi của đồ án dừng ở kiểm chứng bằng mô phỏng. Tổng hợp, hiện thực trên FPGA, ghép vào SoC Chipyard và viết driver cho Rocket để lại cho giai đoạn sau. Mọi số liệu hiệu năng trong báo cáo vì vậy tính theo chu kỳ clock, không theo thời gian thực.
+
+\section{Phương pháp thực hiện}
+\label{sec:phuong_phap}
+
+Công việc đi theo năm bước, Hình~\ref{fig:quy_trinh}. Mọi lựa chọn thiết kế ảnh hưởng tới nhiều khối được ghi thành một mục trong bảng quyết định D-xx, ví dụ D-36 chốt 16 beat mỗi burst và D-37 thêm tầng thanh ghi đầu vào cho Systolic Array. Khi một quyết định đổi, spec, mô hình Python, RTL và testbench của các khối liên quan được sửa cùng lúc.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\scriptsize\sffamily, node distance=0.45cm,
+  box/.style={draw, rounded corners=1pt, align=center, minimum width=2.3cm, minimum height=1.0cm, inner sep=3pt},
+  arr/.style={-{Stealth[length=1.6mm]}}]
+  \node[box] (s1) {Đặc tả hệ thống\\bảng D-xx};
+  \node[box, right=of s1] (s2) {Đặc tả khối\\mô hình Python};
+  \node[box, right=of s2] (s3) {RTL\\SystemVerilog};
+  \node[box, right=of s3] (s4) {Testbench\\SVA};
+  \node[box, right=of s4] (s5) {Regression\\Questa, Verilator};
+  \foreach \a/\b in {s1/s2,s2/s3,s3/s4,s4/s5} \draw[arr] (\a) -- (\b);
+  \draw[arr, dashed] (s5.south) -- ++(0,-0.45) -| node[pos=0.25, below] {sai lệch: sửa spec hoặc RTL, ghi quyết định mới} (s1.south);
+\end{tikzpicture}
+\caption{Quy trình thực hiện}
+\label{fig:quy_trinh}
+\end{figure}
+
+Mô hình Python được viết trước RTL. Mô hình số học cho kết quả chuẩn; mô hình chu kỳ cho biết từng lệnh đọc ghi xảy ra ở chu kỳ nào. Testbench so RTL với cả hai, nên lỗi lệch một chu kỳ cũng bị phát hiện dù dữ liệu cuối vẫn đúng. Regression chạy trên Questa Sim và Verilator với nhiều seed; mọi waveform trong báo cáo đều chụp từ Questa Sim.
+
+\section{Bố cục báo cáo}
+\label{sec:bo_cuc}
+
+Chương~\ref{ch:co_so} trình bày GEMM trong neural network, lượng tử hóa INT8, systolic array và giao thức AXI4. Chương~\ref{ch:lien_quan} so sánh các bộ tăng tốc đã công bố theo mảng tính toán, bộ nhớ nội bộ và khối hậu xử lý. Chương~\ref{ch:dac_ta} đặc tả hệ thống: thông số, giao diện, bản đồ thanh ghi, descriptor và luồng một job. Chương~\ref{ch:thiet_ke} trình bày kiến trúc tổng thể và thiết kế sáu khối. Chương~\ref{ch:kiem_chung} trình bày môi trường kiểm chứng, kết quả từng khối, kết quả cấp top và đánh giá hiệu năng theo chu kỳ. Chương~\ref{ch:ket_luan} tổng kết kết quả, hạn chế và hướng phát triển.

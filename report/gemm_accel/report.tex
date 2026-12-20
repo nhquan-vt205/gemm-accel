@@ -1,0 +1,131 @@
+% Báo cáo Đồ án Chuyên ngành -- Bộ tăng tốc GEMM INT8 gemm_accel
+% Biên dịch: latexmk (pdfLaTeX). Quy chuẩn: ../../TECHNICAL_WRITING_STYLE.md, ../../REPORT_STRUCTURE_GUIDE.md
+\documentclass[oneside,final]{hcmut-report}
+\usepackage{codespace}
+
+% Bảng
+\usepackage{array,longtable,multirow,tabularx,ragged2e}
+
+% Danh sách
+\usepackage{enumitem}
+\setlist{itemsep=2pt,topsep=3pt}
+
+% Hình, chú thích, điều khiển float
+\usepackage{caption,float,placeins,needspace}
+\usepackage[export]{adjustbox}
+\captionsetup{font=small,labelfont=bf,skip=6pt}
+
+% TikZ cho sơ đồ khối
+\usetikzlibrary{arrows.meta,positioning,fit,calc,shapes.geometric}
+\tikzset{
+  >={Stealth[length=2.1mm]},
+  blk/.style={draw=blue!55!black,line width=0.8pt,fill=blue!4,rounded corners=2pt,align=center,font=\small,inner sep=4pt},
+  blkd/.style={draw=teal!65!black,line width=0.8pt,fill=teal!6,rounded corners=2pt,align=center,font=\small,inner sep=4pt},
+  blkn/.style={draw=red!65!black,line width=0.9pt,fill=red!6,rounded corners=2pt,align=center,font=\small,inner sep=4pt},
+  blkc/.style={draw=black!65,line width=0.8pt,fill=gray!5,rounded corners=2pt,align=center,font=\small,inner sep=4pt},
+  ctl/.style={->,draw=red!65!black,line width=0.85pt},
+  dat/.style={->,draw=blue!65!black,line width=1.15pt},
+  lbl/.style={font=\scriptsize,align=center,inner sep=1.5pt},
+}
+
+% Cột bảng co theo bề rộng trang
+\newcolumntype{L}[1]{>{\RaggedRight\arraybackslash}p{\dimexpr#1\linewidth-2\tabcolsep\relax}}
+\newcolumntype{C}[1]{>{\Centering\arraybackslash}p{\dimexpr#1\linewidth-2\tabcolsep\relax}}
+\newcolumntype{R}[1]{>{\RaggedLeft\arraybackslash}p{\dimexpr#1\linewidth-2\tabcolsep\relax}}
+
+% Tên tín hiệu, module trong văn bản
+\DeclareRobustCommand{\sig}[1]{\texttt{\detokenize{#1}}}
+\pdfstringdefDisableCommands{\def\sig#1{\detokenize{#1}}}
+\makeatletter\g@addto@macro\UrlBreaks{\do\_}\makeatother
+
+% ---------------------------------------------------------------------------
+% Ô KHUNG: ghi nội dung dự kiến của mục chưa viết.
+% Bản nộp: đổi \khungtrue thành \khungfalse, mọi ô biến mất.
+% Còn bao nhiêu ô: grep -c '\\khung{' chapters/*.tex frontmatter/*.tex
+% ---------------------------------------------------------------------------
+\newif\ifkhung
+\khungfalse
+\newtcolorbox{khungbox}{colback=gray!6,colframe=gray!55,boxrule=0.4pt,arc=1pt,
+  left=4pt,right=4pt,top=2pt,bottom=2pt,fontupper=\small\sffamily\RaggedRight,before skip=4pt,after skip=6pt}
+\newcommand{\khung}[1]{\ifkhung\begin{khungbox}\textbf{[Chưa viết]}\enspace #1\end{khungbox}\fi}
+
+% Bìa
+\deptname{Khoa Khoa học và Kỹ thuật Máy tính}
+\coursename{Đồ án Chuyên ngành}
+\reporttype{Ngành Kỹ thuật Máy tính, học kỳ 261}
+% Tên đề tài giữ nguyên văn như đã đăng ký (HK261-DAGD1-580); dòng phụ theo README.
+\title{Thiết kế bộ tăng tốc AI\\tích hợp trong RISC-V\\[6pt]
+  {\large\mdseries Bộ tăng tốc GEMM INT8 trên SoC Chipyard}}
+\advisor{& PGS. TS. Phạm Quốc Cường &}
+\stuname{%
+  & Vũ Quốc Tuấn    & 2313772 \\
+  & Ngô Hồ Quân     & 2312832 \\
+  & Nguyễn Duy Nhất & 2312462 \\
+}
+\reporttime{Tháng 12 năm 2026}
+
+\addto\captionsvietnamese{%
+  \renewcommand*{\contentsname}{Mục lục}%
+  \renewcommand*{\listfigurename}{Danh mục hình vẽ}%
+  \renewcommand*{\listtablename}{Danh mục bảng biểu}%
+  \renewcommand*{\lstlistingname}{Đoạn mã}%
+  \renewcommand*{\lstlistlistingname}{Danh mục đoạn mã}%
+  \renewcommand*{\figurename}{Hình}%
+  \renewcommand*{\tablename}{Bảng}%
+  \renewcommand*{\chaptername}{Chương}%
+  \renewcommand*{\bibname}{Tài liệu tham khảo}%
+  \renewcommand*{\appendixname}{Phụ lục}%
+}
+
+\AtBeginDocument{%
+  \counterwithin{lstlisting}{section}%
+}
+
+\AddToHook{cmd/section/before}{\FloatBarrier}
+\AddToHook{cmd/chapter/before}{\FloatBarrier}
+\setlength{\emergencystretch}{3em}
+\makeatletter
+\renewcommand*\l@subsection{\@dottedtocline{2}{3.8em}{3.8em}}
+\renewcommand*\l@subsubsection{\@dottedtocline{3}{7.6em}{4.4em}}
+\renewcommand*\l@figure{\@dottedtocline{1}{1.5em}{3.2em}}
+\renewcommand*\l@table{\@dottedtocline{1}{1.5em}{3.2em}}
+\makeatother
+
+\begin{document}
+\pagenumbering{Alph}
+\coverpage%
+
+% ---- Phần đầu: số La Mã ----
+\pagenumbering{roman}
+\input{frontmatter/tom_tat.tex}
+
+\tableofcontents
+\cleardoublepage
+\listoffigures
+\cleardoublepage
+\listoftables
+% Bật lại khi báo cáo có đoạn mã:
+\cleardoublepage
+\lstlistoflistings{}
+\input{frontmatter/tu_viet_tat.tex}
+
+% ---- Thân bài: số Ả Rập ----
+\clearpage
+\pagenumbering{arabic}
+\input{chapters/01_gioi_thieu.tex}
+\input{chapters/02_co_so_ly_thuyet.tex}
+\input{chapters/03_thiet_ke_lien_quan.tex}
+\input{chapters/04_dac_ta.tex}
+\input{chapters/05_thiet_ke_cac_khoi.tex}
+\input{chapters/06_kiem_chung.tex}
+\input{chapters/07_ket_luan.tex}
+
+% ---- Phần cuối ----
+\input{backmatter/tai_lieu_tham_khao.tex}
+
+% Phụ lục chỉ bật khi bảng chuyển trạng thái hoặc danh sách testcase
+% làm đứt mạch lập luận của chương (REPORT_STRUCTURE_GUIDE §5).
+% \appendix
+% \input{backmatter/phu_luc.tex}
+
+\end{document}

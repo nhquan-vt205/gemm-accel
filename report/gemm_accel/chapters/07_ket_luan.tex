@@ -1,0 +1,53 @@
+\chapter{Kết luận}
+\label{ch:ket_luan}
+
+\section{Kết quả đạt được}
+\label{sec:ket_qua}
+
+Bảng~\ref{tab:ket_qua} đối chiếu bốn mục tiêu ở mục~\ref{sec:muc_tieu} với kết quả.
+
+\begin{table}[H]
+\centering
+\caption{Mục tiêu và kết quả}
+\label{tab:ket_qua}
+\begin{footnotesize}
+\begin{tabular}{@{}L{0.30} L{0.70}@{}}
+\toprule
+Objective & Result \\
+\midrule
+Đặc tả hệ thống và từng khối & Spec hệ thống v1.0 với bản đồ thanh ghi, descriptor 16 word, năm mã lỗi; spec của sáu khối; bảng quyết định D-xx \\
+RTL và mô hình Python & RTL SystemVerilog cho sáu khối và \sig{gemm_accel_top}, lint sạch trên Verilator; golden model và mô hình chu kỳ cho từng khối \\
+Kiểm chứng bằng mô phỏng & 79 testcase có hướng và 20 testcase ngẫu nhiên ở cấp unit, 121/121 lượt đạt trên Questa Sim; 17 testcase và 11 cấu hình burst ở cấp top, đạt 28/28 trên Questa Sim và 107/107 lượt trên Verilator; ảnh DRAM khớp từng byte, không vi phạm assertion nào trong 60 assertion RTL \\
+Đo hiệu năng theo chu kỳ & Tile $32 \times 32 \times 32$ tính trong 535 chu kỳ, đạt 95,7\,\% đỉnh của mảng; một job $32^3$ đạt 22 tới 37\,\% tùy DRAM; chuỗi bốn job nhanh hơn chạy rời 1,60 lần nhờ chồng pha \\
+\bottomrule
+\end{tabular}
+\end{footnotesize}
+\end{table}
+
+Ba engine của Main FSM chạy chồng nhau đúng như đặc tả: trong chuỗi job, LOAD của job sau chạy trong lúc COMPUTE của job trước, và có lúc cả ba pha cùng chạy (Hình~\ref{fig:top_wave_overlap}). Kết quả cuối vẫn khớp với mô hình chạy tuần tự, kể cả khi chèn lỗi AXI ở job và kênh ngẫu nhiên và khi soft reset giữa chuỗi. Số chu kỳ trên Questa Sim và Verilator trùng nhau ở mọi testcase top, nên các con số hiệu năng chỉ phụ thuộc RTL và mô hình DRAM.
+
+\section{Hạn chế và nút cổ chai}
+\label{sec:han_che}
+
+Nút cổ chai lớn nhất là băng thông DRAM. Trong các bài top, LOAD chiếm trung vị 48\,\% \sig{PERF_TOTAL}, còn COMPUTE chỉ chiếm 21\,\%. Với một job $32^3$, LOAD phải mang 2176 byte A, B, BIAS qua bus 32 bit, mất ít nhất 544 chu kỳ, xấp xỉ 535 chu kỳ COMPUTE. Bus dữ liệu vì vậy chỉ vừa đủ nuôi mảng $8 \times 8$ ngay cả khi DRAM không chờ. Ngay cả khi DRAM không chờ và burst dài 256 beat, một job $32^3$ chỉ đạt 37\,\% đỉnh. Ba nguyên nhân cụ thể:
+
+\begin{itemize}
+  \item Kênh đọc của DMA xử lý từng burst một: phát địa chỉ, nhận đủ dữ liệu rồi mới phát địa chỉ burst kế tiếp. Độ trễ của DRAM vì vậy cộng thẳng vào từng burst.
+  \item A, B và BIAS của cả job được nạp xong rồi COMPUTE mới bắt đầu. Trong một job đơn lẻ, ba pha chạy nối tiếp nên tỉ lệ sử dụng PE bị chặn ở khoảng 40\,\% dù DRAM lý tưởng.
+  \item Job lớn hơn 32 phải chia thành nhiều job, và mỗi job nạp lại A hoặc B từ DRAM. REUSE\_B chỉ tránh được việc nạp lại B khi các job liền nhau dùng cùng B.
+\end{itemize}
+
+Kết quả cũng có giới hạn về độ tin cậy. DRAM mô phỏng không có độ trễ thật của DDR và AXI interconnect, nên số chu kỳ đo được là cận dưới. Bộ tăng tốc chưa được tổng hợp, nên chưa có số liệu tài nguyên, tần số và công suất. Bộ tăng tốc chưa ghép vào SoC Chipyard, chưa có driver chạy trên Rocket và chưa chạy một neural network thật. Bộ tăng tốc không có ngắt; firmware phải đọc \sig{STATUS} liên tục để biết khi nào xong.
+
+\section{Hướng phát triển}
+\label{sec:huong_phat_trien}
+
+Giai đoạn tiếp theo gồm các việc sau, xếp theo thứ tự thực hiện:
+
+\begin{enumerate}
+  \item Tổng hợp và hiện thực trên FPGA, đo tài nguyên, tần số tối đa và công suất. Tham số \sig{VPU_MUL_STAGES} cho phép thêm tầng pipeline vào bộ nhân của VPU nếu kết quả timing đòi hỏi.
+  \item Ghép bộ tăng tốc vào SoC Chipyard với lõi Rocket, viết driver dựa trên \sig{sw/include/gemm_regs.h} và đo lại số chu kỳ với DRAM thật.
+  \item Chạy một neural network nhỏ, ví dụ một mạng phân loại chữ số viết tay, với các lớp được chia thành job theo Bảng~\ref{tab:chia_lop}; so kết quả phân loại với mô hình chạy trên CPU.
+  \item Tăng băng thông nạp: cho DMA phát nhiều burst chờ cùng lúc, mở rộng bus dữ liệu lên 64 hoặc 128 bit, và cho COMPUTE bắt đầu khi tile đầu tiên đã có đủ dữ liệu thay vì chờ cả job.
+  \item Thêm ngắt khi chuỗi job xong hoặc lỗi, để CPU không phải đọc \sig{STATUS} liên tục.
+\end{enumerate}

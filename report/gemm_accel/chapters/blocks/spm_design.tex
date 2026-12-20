@@ -1,0 +1,359 @@
+\subsection{Chức năng và giao diện}
+\label{sec:spm_role}
+
+Scratchpad Memory (\sig{gemm_local_sram}, thực thể \sig{u_sram}) là bộ nhớ cục bộ duy nhất của bộ tăng tốc. Mọi dữ liệu của một tile đều đi qua khối này:
+\begin{itemize}
+  \item DMA ghi ma trận A, B và vector \textit{bias} vào các buffer A, B, BIAS, mỗi chu kỳ một word 32 bit;
+  \item Systolic Array đọc mỗi chu kỳ một vector 8 phần tử \sig{INT8} của A và một vector của B;
+  \item VPU đọc mỗi chu kỳ 8 hệ số \textit{bias} \sig{INT32} và ghi một row segment kết quả 8 phần tử vào buffer C;
+  \item DMA đọc kết quả từ buffer C, mỗi chu kỳ một word.
+\end{itemize}
+Mỗi buffer có hai bank. Main FSM chọn bank mà Systolic Array và VPU dùng qua bốn tín hiệu \sig{i_comp_bank_*}; DMA dùng bank còn lại. Nhờ vậy DMA nạp tile kế tiếp và xuất tile trước trong lúc Systolic Array và VPU xử lý tile hiện tại.
+
+
+Thiết kế của khối xoay quanh năm quyết định: bốn buffer riêng, chia mỗi bank thành nhiều RAM nhỏ (sub-bank), giữ bố cục DRAM cho A, hai bank ping-pong, và độ trễ cố định với quyền đọc ghi chia theo bank. Mục~\ref{sec:spm_dse} so từng quyết định với phương án thay thế về hiệu năng, diện tích, năng lượng và timing.
+
+Mỗi bank chứa A 256 word, B 256 word, C 1024 word và BIAS 32 word. Hai bank có tổng cộng $3136 \times 32 = 100\,352$ bit (12,25 KiB). Bảng~\ref{tab:spm_ports} liệt kê các cổng của khối.
+
+\begingroup\footnotesize
+\begin{longtable}{@{}L{0.22} C{0.11} C{0.13} L{0.54}@{}}
+\caption{Danh sách cổng giao tiếp của \sig{gemm_local_sram} (\sig{P = 8})}
+\label{tab:spm_ports} \\
+\toprule
+\textbf{Signal} & \textbf{Width} & \textbf{Direction} & \textbf{Description} \\
+\midrule
+\endfirsthead
+\caption[]{Danh sách cổng giao tiếp của \sig{gemm_local_sram} (tiếp theo)} \\
+\toprule
+\textbf{Signal} & \textbf{Width} & \textbf{Direction} & \textbf{Description} \\
+\midrule
+\endhead
+\bottomrule
+\endfoot
+\multicolumn{4}{@{}l}{\textit{Nhóm 1: Clock và reset}} \\
+\sig{clk}, \sig{rst_n} & 1, 1 & In & Clock; reset mức thấp, tác động bất đồng bộ. \\
+\sig{i_soft_clr} & 1 & In & Soft clear đồng bộ một chu kỳ: hủy phản hồi của lệnh đọc DMA trong chu kỳ đó. Không xóa nội dung RAM. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 2: Cổng ghi của DMA (A, B, BIAS)}} \\
+\sig{i_dw_valid} & 1 & In & Yêu cầu ghi một word. \\
+\sig{i_dw_buf} & 2 & In & Buffer đích: 0 = A, 1 = B, 2 = BIAS; giá trị 3 không hợp lệ. \\
+\sig{i_dw_bank} & 1 & In & Bank đích. \\
+\sig{i_dw_addr} & 10 & In & Địa chỉ word logic: $0 \dots 255$ cho A, B; $0 \dots 31$ cho BIAS. \\
+\sig{i_dw_data} & 32 & In & Word ghi, giữ nguyên thứ tự byte của DRAM. \\
+\sig{o_dw_ready} & 1 & Out & Luôn bằng 1. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 3: Cổng đọc của DMA (C)}} \\
+\sig{i_dr_valid}, \sig{i_dr_bank} & 1, 1 & In & Yêu cầu đọc một word của buffer C và bank nguồn. \\
+\sig{i_dr_addr} & 10 & In & Địa chỉ word logic trong C, $0 \dots 1023$. \\
+\sig{o_dr_ready} & 1 & Out & Luôn bằng 1. \\
+\sig{o_dr_rvalid} & 1 & Out & Bằng 1 đúng một chu kỳ sau mỗi yêu cầu đọc được nhận; không có \sig{ready} cho kênh trả dữ liệu. \\
+\sig{o_dr_rdata} & 32 & Out & Word đọc, hợp lệ khi \sig{o_dr_rvalid = 1}. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 4: Bank cho Systolic Array và VPU (từ Main FSM)}} \\
+\sig{i_comp_bank_a}, \sig{_b}, \sig{_bias}, \sig{_c} & $4 \times 1$ & In & Bank của từng buffer mà Systolic Array (A, B) và VPU (BIAS, C) dùng; giữ nguyên trong suốt pha tính. \\
+\sig{i_comp_active} & 1 & In & Báo pha tính đang chạy. Chỉ dùng cho assertion, không điều khiển RAM. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 5: Đọc A và B (từ Systolic Array)}} \\
+\sig{i_a_rd_en}, \sig{i_a_rd_row}, \sig{i_a_rd_k} & 1, 5, 5 & In & Đọc vector A: hàng đầu $i_0$ (bội của 8) và chỉ số $k$. \\
+\sig{o_a_rd_data} & 64 & Out & Lane $r$ tại \sig{[8r +: 8]} = $A[i_0 + r][k]$, một chu kỳ sau yêu cầu. \\
+\sig{i_b_rd_en}, \sig{i_b_rd_k}, \sig{i_b_rd_col} & 1, 5, 5 & In & Đọc vector B: chỉ số $k$ và cột đầu $j_0$ (bội của 8). \\
+\sig{o_b_rd_data} & 64 & Out & Lane $c$ tại \sig{[8c +: 8]} = $B[k][j_0 + c]$, một chu kỳ sau yêu cầu. \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{Nhóm 6: Đọc BIAS và ghi C (từ VPU)}} \\
+\sig{i_bias_rd_en}, \sig{i_bias_rd_col} & 1, 5 & In & Đọc 8 hệ số \textit{bias} bắt đầu từ cột $j_0$ (bội của 8). \\
+\sig{o_bias_rd_data} & 256 & Out & Lane $c$ tại \sig{[32c +: 32]} = $\textit{bias}[j_0 + c]$, một chu kỳ sau yêu cầu. \\
+\sig{i_c_wr_en} & 1 & In & Ghi một row segment vào C ở cạnh clock cuối chu kỳ. \\
+\sig{i_c_wr_fmt} & 1 & In & 0: \sig{INT32}, phần tử $c$ tại \sig{[32c +: 32]}; 1: \sig{INT8}, phần tử $c$ tại \sig{[8c +: 8]}, bit \sig{[255:64]} = 0. \\
+\sig{i_c_wr_row}, \sig{i_c_wr_col} & 5, 5 & In & Hàng $i$ và cột đầu $j_0$ (bội của 8) của row segment. \\
+\sig{i_c_wr_data} & 256 & In & Dữ liệu row segment theo định dạng \sig{i_c_wr_fmt}. \\
+\sig{i_c_wr_mask} & 8 & In & Bit $c$ = 1 thì ghi phần tử $c$; bit $c$ = 0 thì giữ nguyên giá trị cũ. \\
+\end{longtable}
+\endgroup
+
+\subsection{Kiến trúc và hoạt động}
+\label{sec:spm_arch}
+
+\subsubsection{Sơ đồ khối}
+
+Mã nguồn nằm trong \path{src/rtl/local_sram/} (Hình~\ref{fig:spm_arch}). Mỗi sub-bank là một thực thể của \sig{gemm_spm_ram}: RAM một cổng 32 bit, đọc đồng bộ, viết theo mẫu RAM đọc đồng bộ chuẩn để sau này ánh xạ được vào RAM có sẵn trên FPGA. Bốn module \sig{gemm_spm_a}, \sig{gemm_spm_b}, \sig{gemm_spm_bias}, \sig{gemm_spm_c} là bốn buffer, mỗi module tự tính địa chỉ cục bộ, chọn DMA hay Systolic Array/VPU được đọc ghi từng sub-bank và ghép dữ liệu ra. Module đỉnh chỉ giải mã \sig{i_dw_buf} thành ba tín hiệu ghi cho A, B, BIAS và giữ thanh ghi \sig{o_dr_rvalid}.
+
+\begin{figure}[htbp]
+\centering
+\begin{adjustbox}{max width=\linewidth}
+\begin{tikzpicture}[font=\small, buf/.style={blk, minimum width=3.4cm, text width=3.2cm}]
+  % frame of the top module
+  \draw[red!65!black, line width=1.0pt, fill=gray!3, rounded corners=4pt] (2.0,-1.4) rectangle (11.5,7.25);
+  \node[anchor=west, font=\bfseries\footnotesize, color=red!65!black] at (2.15,6.95) {\sig{gemm_local_sram} (\sig{u_sram})};
+
+  % external blocks
+  \node[blkc, minimum width=1.6cm, minimum height=8.2cm] (dma) at (0.7,2.75) {\textbf{DMA}\\[3pt]{\scriptsize \sig{gemm_dma}}};
+  \node[blkc, minimum width=3.4cm, minimum height=0.8cm] (fsm) at (9.4,8.55) {\textbf{Main FSM}};
+  \node[blkc, minimum width=2.0cm, minimum height=2.6cm] (arr) at (15.6,5.1) {\textbf{Systolic}\\\textbf{Array}};
+  \node[blkc, minimum width=2.0cm, minimum height=3.0cm] (vpu) at (15.6,1.75) {\textbf{VPU}};
+
+  % internal blocks
+  \node[blkn, minimum width=2.0cm, minimum height=1.0cm] (dec) at (4.4,4.3) {\textbf{Giải mã}\\{\scriptsize \sig{i_dw_buf}}};
+  \node[blkn, minimum width=2.0cm, minimum height=0.9cm] (rv) at (6.0,-0.2) {\textbf{\sig{o_dr_rvalid}}\\{\scriptsize FF, reset bất đồng bộ}};
+  \node[buf] (ua) at (9.4,5.9) {\textbf{\sig{u_a}} {\scriptsize \sig{gemm_spm_a}}\\{\scriptsize $2 \times 8$ RAM $32 \times 32$ bit}};
+  \node[buf] (ub) at (9.4,4.3) {\textbf{\sig{u_b}} {\scriptsize \sig{gemm_spm_b}}\\{\scriptsize $2 \times 2$ RAM $128 \times 32$ bit}};
+  \node[buf] (ubias) at (9.4,2.7) {\textbf{\sig{u_bias}} {\scriptsize \sig{gemm_spm_bias}}\\{\scriptsize $2 \times 8$ RAM $4 \times 32$ bit}};
+  \node[buf] (uc) at (9.4,1.0) {\textbf{\sig{u_c}} {\scriptsize \sig{gemm_spm_c}}\\{\scriptsize $2 \times 8$ RAM $128 \times 32$ bit}\\{\scriptsize có byte enable}};
+
+  % DMA write path
+  \draw[dat] (dma.east |- dec.west) -- node[pos=0.55, above, lbl, text=blue!65!black] {\sig{i_dw_*}} (dec.west);
+  \draw[dat] (dec.east) -- (5.9,4.3) |- node[pos=0.75, above, lbl, text=blue!65!black] {\sig{dw_a}} (ua.west);
+  \draw[dat] (dec.east) -- node[pos=0.6, above, lbl, text=blue!65!black] {\sig{dw_b}} (ub.west);
+  \draw[dat] (5.9,4.3) |- node[pos=0.75, above, lbl, text=blue!65!black] {\sig{dw_bias}} (ubias.west);
+
+  % DMA read path
+  \draw[dat] (dma.east |- uc.west) -- node[pos=0.25, above, lbl, text=blue!65!black] {\sig{i_dr_*}} (uc.west);
+  \draw[ctl] (rv.north |- uc.west) -- node[right, lbl, text=red!65!black] {\sig{i_dr_valid}} (rv.north);
+  \draw[ctl] (rv.west) -- node[pos=0.5, above, lbl, text=red!65!black] {\sig{o_dr_rvalid}} (dma.east |- rv.west);
+  \draw[dat] (uc.south) -- (9.4,-1.05) -- node[pos=0.1, above, lbl, text=blue!65!black] {\sig{o_dr_rdata}} (dma.east |- 0,-1.05);
+
+  % compute banks
+  \draw[ctl] (fsm.south) -- node[pos=0.3, right, lbl, text=red!65!black] {\sig{i_comp_bank_a/b/bias/c} (tới cả bốn buffer)} (ua.north);
+
+  % compute side
+  \draw[dat] ([yshift=2.5mm]ua.east) -- node[pos=0.6, above, lbl, text=blue!65!black] {\sig{o_a_rd_data} (64)} ([yshift=2.5mm]arr.west |- ua.east);
+  \draw[ctl] ([yshift=-2.5mm]arr.west |- ua.east) -- node[pos=0.4, below, lbl, text=red!65!black] {\sig{i_a_rd_*}} ([yshift=-2.5mm]ua.east);
+  \draw[dat] ([yshift=2.5mm]ub.east) -- node[pos=0.6, above, lbl, text=blue!65!black] {\sig{o_b_rd_data} (64)} ([yshift=2.5mm]arr.west |- ub.east);
+  \draw[ctl] ([yshift=-2.5mm]arr.west |- ub.east) -- node[pos=0.4, below, lbl, text=red!65!black] {\sig{i_b_rd_*}} ([yshift=-2.5mm]ub.east);
+  \draw[dat] ([yshift=2.5mm]ubias.east) -- node[pos=0.45, above, lbl, text=blue!65!black] {\sig{o_bias_rd_data} (256)} ([yshift=2.5mm]vpu.west |- ubias.east);
+  \draw[ctl] ([yshift=-2.5mm]vpu.west |- ubias.east) -- node[pos=0.4, below, lbl, text=red!65!black] {\sig{i_bias_rd_*}} ([yshift=-2.5mm]ubias.east);
+  \draw[dat] (vpu.west |- uc.east) -- node[pos=0.4, above, lbl, text=blue!65!black] {\sig{i_c_wr_*} (256)} (uc.east);
+\end{tikzpicture}
+\end{adjustbox}
+\caption{Sơ đồ khối của \sig{gemm_local_sram} (đường đỏ: điều khiển, đường xanh: dữ liệu)}
+\label{fig:spm_arch}
+\end{figure}
+
+\subsubsection{Tổ chức sub-bank}
+
+Mỗi buffer có một không gian địa chỉ word logic, là địa chỉ DMA dùng (Bảng~\ref{tab:spm_layout}). Phần tử \sig{INT8} của A và B được đóng gói bốn phần tử một word, phần tử có chỉ số thấp ở byte thấp như trong DRAM. Buffer C chứa kết quả \sig{INT32} (một phần tử một word) hoặc \sig{INT8} (bốn phần tử một word, chỉ dùng 256 word đầu).
+
+\begin{table}[htbp]
+\centering
+\caption{Địa chỉ word logic trong một bank}
+\label{tab:spm_layout}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.16} L{0.38} L{0.46}@{}}
+\toprule
+\textbf{Buffer} & \textbf{Word address $a$} & \textbf{Word content} \\
+\midrule
+A & $\{i[4{:}0],\ k_w[2{:}0]\}$, $k_w = \lfloor k/4 \rfloor$ & Byte $e$ = $A[i][4k_w + e]$ \\
+B & $\{k[4{:}0],\ j_w[2{:}0]\}$, $j_w = \lfloor j/4 \rfloor$ & Byte $e$ = $B[k][4j_w + e]$ \\
+BIAS & $j[4{:}0]$ & $\textit{bias}[j]$ \\
+C, \sig{INT32} & $\{i[4{:}0],\ j[4{:}0]\}$ & $C[i][j]$, word $0 \dots 1023$ \\
+C, \sig{INT8} & $\{i[4{:}0],\ j_w[2{:}0]\}$ & Byte $e$ = $Y[i][4j_w + e]$ ($Y$: kết quả \sig{INT8} của VPU) \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Mỗi chu kỳ, Systolic Array đọc 8 phần tử của A và 8 phần tử của B, còn VPU đọc 8 hệ số \textit{bias} và ghi 8 phần tử C, nhưng 8 phần tử đó nằm ở các word khác nhau. Ví dụ, vector A gồm 8 hàng $i_0 \dots i_0 + 7$ của cùng cột $k$, tức 8 word. Bảng~\ref{tab:spm_subbank} cho cách chia sub-bank: bit chọn sub-bank được lấy từ đúng các bit chỉ số thay đổi giữa 8 phần tử được đọc hoặc ghi cùng lúc.
+
+\begin{table}[htbp]
+\centering
+\caption{Sub-bank của mỗi bank và ánh xạ địa chỉ}
+\label{tab:spm_subbank}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.10} C{0.10} L{0.20} L{0.18} L{0.42}@{}}
+\toprule
+\textbf{Buffer} & \textbf{Sub-banks} & \textbf{Depth $\times$ width} & \textbf{Sub-bank index of $a$} & \textbf{Local address} \\
+\midrule
+A & 8 & $32 \times 32$ bit & $a[5{:}3] = i[2{:}0]$ & $\{a[7{:}6],\ a[2{:}0]\} = \{i[4{:}3],\ k_w\}$ \\
+B & 2 & $128 \times 32$ bit & $a[0] = j_w[0]$ & $a[7{:}1] = \{k,\ j_w[2{:}1]\}$ \\
+BIAS & 8 & $4 \times 32$ bit & $a[2{:}0] = j[2{:}0]$ & $a[4{:}3]$ \\
+C & 8 & $128 \times 32$ bit, byte enable & $a[2{:}0]$ & $a[9{:}3]$ \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Vì $i_0$ và $j_0$ luôn là bội của 8, không lần đọc hay ghi nào chạm một sub-bank hai lần:
+\begin{itemize}
+  \item Đọc A $(i_0, k)$: 8 hàng có $i[2{:}0] = 0 \dots 7$ nằm ở 8 sub-bank, cùng địa chỉ cục bộ $\{i_0[4{:}3],\ k[4{:}2]\}$. Lane $r$ là byte $k[1{:}0]$ của word đọc từ sub-bank $r$.
+  \item Đọc B $(k, j_0)$: 8 cột nằm trong hai word liền nhau, một ở sub-bank 0 và một ở sub-bank 1.
+  \item Đọc BIAS và ghi C \sig{INT32}: phần tử $c$ ở sub-bank $c$.
+  \item Ghi C \sig{INT8}: 8 byte nằm trong hai word, ở hai sub-bank $\{j_0[4{:}3], 0\}$ và $\{j_0[4{:}3], 1\}$; byte enable lấy từ mặt nạ phần tử. Sáu sub-bank còn lại không bị chạm.
+  \item DMA: mỗi chu kỳ một word ghi và một word đọc, mỗi word ở đúng một sub-bank.
+\end{itemize}
+
+\subsubsection{Chọn bên đọc ghi và đường dữ liệu ra}
+
+Mỗi sub-bank có hai tín hiệu chọn. \sig{dma_sel} bằng 1 khi lệnh DMA rơi vào bank và sub-bank này; \sig{cmp_sel} bằng 1 khi Systolic Array (với A, B) hoặc VPU (với BIAS, C) có lệnh và Main FSM đang giao bank này cho khối đó. RAM được bật khi một trong hai bằng 1; địa chỉ lấy từ DMA nếu \sig{dma_sel = 1}, ngược lại lấy từ Systolic Array hoặc VPU (Đoạn mã~\ref{lst:spm_a}). Mux không cần biết pha nạp hay pha tính, vì bank quyết định bên nào được đọc ghi RAM.
+
+\begin{lstlisting}[caption={Mux cổng và đường dữ liệu ra trong \sig{gemm_spm_a.sv}},label={lst:spm_a}]
+assign dma_addr = {i_dw_addr[7:6], i_dw_addr[2:0]};
+assign cmp_addr = {i_rd_row[4:3], i_rd_k[4:2]};
+...                                     // inside g_bank[b] / g_sub[s]
+assign dma_sel = i_dw_valid && (i_dw_bank == 1'(b)) && (i_dw_addr[5:3] == 3'(s));
+assign cmp_sel = i_rd_en && (i_comp_bank == 1'(b));
+gemm_spm_ram #(.DEPTH(32), .BE(1'b0)) u_ram (
+  .i_en (dma_sel || cmp_sel), .i_we (dma_sel),
+  .i_addr (dma_sel ? dma_addr : cmp_addr), ... );
+...
+always_ff @(posedge clk) begin          // output select, no reset
+  bank_q <= i_comp_bank;
+  byte_q <= i_rd_k[1:0];
+end
+always_comb
+  for (int r = 0; r < NS; r++)
+    o_rd_data[8*r +: 8] = rdata[bank_q][r][8*byte_q +: 8];
+\end{lstlisting}
+
+Dữ liệu ra ở chu kỳ sau lệnh, nên bank và byte cần chọn cũng được chốt lại một chu kỳ trong \sig{bank_q}, \sig{byte_q}. Hai thanh ghi này nạp ở mọi chu kỳ và không có reset. Từ thanh ghi đầu ra RAM tới cổng ra chỉ có mux bank và mux byte, không có đường tổ hợp nào từ địa chỉ vào tới dữ liệu ra.
+
+Buffer B và BIAS có cùng cấu trúc, chỉ khác ánh xạ. Ở buffer C, VPU ghi còn DMA đọc. Với lệnh ghi \sig{INT8}, một khối tổ hợp chỉ cho hai sub-bank $\{j_0[4{:}3], w\}$ có byte enable khác 0, và \sig{cmp_sel} của sub-bank chỉ bằng 1 khi byte enable khác 0. Vì vậy một lệnh ghi \sig{INT8} chỉ bật hai RAM, và byte có mặt nạ 0 giữ nguyên giá trị cũ. Đây cũng là cách chặn ghi các cột thừa khi N không là bội của 8.
+
+
+Thanh ghi duy nhất có reset là \sig{o_dr_rvalid}: \sig{rst_n} bất đồng bộ xóa nó, \sig{i_soft_clr} xóa nó đồng bộ, ngược lại nó nhận \sig{i_dr_valid} của chu kỳ trước. Soft clear vì thế hủy phản hồi của lệnh đọc đang chờ, nên DMA không nhận một word không mong đợi sau khi lượt chạy bị hủy. Nội dung RAM, thanh ghi đầu ra RAM và 9 bit thanh ghi chọn không có reset; DMA luôn nạp dữ liệu trước khi Systolic Array và VPU đọc.
+
+\subsection{Phân tích lựa chọn thiết kế}
+\label{sec:spm_dse}
+
+\begin{table}[htbp]
+\centering
+\caption{Đại lượng dùng để so sánh các phương án}
+\label{tab:spm_dse_crit}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.16} L{0.60} L{0.24}@{}}
+\toprule
+\textbf{Aspect} & \textbf{Metric} & \textbf{Unit} \\
+\midrule
+Hiệu năng & Số chu kỳ để Systolic Array hoặc VPU đọc hoặc ghi xong một vector 8 phần tử; thời gian xử lý một tile khi tính cả DMA nạp và xuất. & chu kỳ \\
+Diện tích & Số RAM, tổng dung lượng và các mux quanh RAM, đếm từ cấu trúc. & RAM; bit \\
+Năng lượng & Số RAM được bật trong một lần đọc hoặc ghi và số bit đọc ra nhưng không được dùng. & RAM/lần đọc ghi; bit \\
+Timing & Chuỗi logic từ lệnh tới RAM và từ RAM tới cổng ra; có hay không đường tổ hợp từ đầu vào tới đầu ra. & tầng logic \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Bảng~\ref{tab:spm_dse_sum} tóm tắt năm quyết định; Bảng~\ref{tab:spm_dse_crit} cho đại lượng và đơn vị dùng để so từng mặt.
+
+\begin{table}[htbp]
+\centering
+\caption{Tóm tắt các lựa chọn thiết kế của Scratchpad Memory}
+\label{tab:spm_dse_sum}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.17} L{0.17} L{0.66}@{}}
+\toprule
+\textbf{Design choice} & \textbf{Alternative} & \textbf{Trade-off} \\
+\midrule
+Bốn buffer riêng & Một bộ nhớ chung & Mỗi buffer chỉ phục vụ một kiểu đọc ghi, nên chia sub-bank được cho từng kiểu và không bao giờ xung đột giữa các buffer; đổi lại dung lượng không dùng chung được. \\
+Chia sub-bank & Một RAM mỗi bank; RAM nhiều cổng & Mọi lần đọc ghi xong trong 1 chu kỳ mà không tăng dung lượng; đổi lại 52 RAM nhỏ thay vì 8 RAM lớn, cùng các mux quanh RAM. \\
+Giữ bố cục DRAM cho A & Lưu A chuyển vị & DMA ghi thẳng 1 word mỗi chu kỳ; đổi lại mỗi lần đọc A bật 8 RAM và đọc 256 bit chỉ để dùng 64 bit. \\
+Hai bank ping-pong & Một bank & DMA chạy song song với Systolic Array và VPU, mỗi tile nhanh 1,5 tới 2 lần; đổi lại dung lượng gấp đôi. \\
+Trễ cố định, chia quyền theo bank & Arbiter và tín hiệu stall & Không có arbiter và không có backpressure, quanh mỗi RAM chỉ có một mux địa chỉ 2:1; đổi lại Main FSM phải lập lịch đúng. \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\subsubsection{Bốn buffer riêng hay một bộ nhớ chung}
+
+Một bộ nhớ chung cho A, B, \textit{bias} và C cho phép dùng chung dung lượng giữa các loại dữ liệu. Tuy nhiên, trong một chu kỳ, sáu cổng cần chạm tới 28 word: 8 word cho vector A, 2 cho B, 8 cho \textit{bias}, 8 cho row segment C \sig{INT32}, và mỗi cổng DMA một word. Bộ nhớ chung phải chia thành ít nhất 28 sub-bank và tìm một cách ánh xạ thỏa cùng lúc bốn kiểu đọc ghi khác nhau: Systolic Array đọc A và B, VPU đọc \textit{bias} và ghi C. Dù vậy, hai buffer vẫn có thể rơi vào cùng sub-bank tùy địa chỉ, nên phải có arbiter và tín hiệu stall.
+
+Với bốn buffer riêng, mỗi buffer chỉ có một kiểu đọc hoặc ghi từ Systolic Array hoặc VPU, cộng một cổng DMA. Cách chia sub-bank vì thế được chọn riêng theo kiểu đọc ghi của buffer đó (mục kế tiếp), và các buffer không bao giờ tranh nhau. Cái giá là dung lượng cố định cho từng loại dữ liệu. Chẳng hạn, khi tile có $K = 8$, A chỉ dùng $32 \times 8 / 4 = 64$ trong 256 word của buffer A, phần còn lại không cho B hay C mượn được.
+
+\subsubsection{Chia sub-bank}
+
+Bảng~\ref{tab:spm_alt} so sánh cách chia sub-bank với phương án đơn giản nhất: mỗi bank của mỗi buffer là một RAM một cổng 32 bit (tổng 8 RAM). Đơn vị là số chu kỳ để Systolic Array hoặc VPU đọc hoặc ghi xong một vector, tính từ số word 32 bit mà vector đó chạm.
+
+\begin{table}[htbp]
+\centering
+\caption{Số chu kỳ để Systolic Array hoặc VPU đọc hoặc ghi một vector, theo lý thuyết}
+\label{tab:spm_alt}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.34} C{0.18} C{0.24} C{0.24}@{}}
+\toprule
+\textbf{Operation} & \textbf{Words touched} & \textbf{One RAM per bank (cycles)} & \textbf{Sub-banked (cycles)} \\
+\midrule
+Đọc vector A (8 phần tử \sig{INT8}) & 8 & 8 & 1 \\
+Đọc vector B (8 phần tử \sig{INT8}) & 2 & 2 & 1 \\
+Đọc 8 hệ số \textit{bias} & 8 & 8 & 1 \\
+Ghi row segment C, \sig{INT32} & 8 & 8 & 1 \\
+Ghi row segment C, \sig{INT8} & 2 & 2 & 1 \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Nguyên nhân là DMA ghi và Systolic Array đọc theo hai chiều khác nhau. DMA ghi A theo hàng: mỗi word 32 bit chứa bốn phần tử liền nhau trên cùng một hàng $i$ (Bảng~\ref{tab:spm_layout}). Systolic Array thì mỗi chu kỳ cần một cột của tile, gồm tám phần tử $A[i_0+r][k]$ với $r = 0 \ldots 7$. Tám phần tử này nằm trên tám hàng, tức tám word khác nhau. Một RAM một cổng chỉ trả được một word mỗi chu kỳ, nên số chu kỳ để đọc một vector bằng số word mà vector đó chạm chia cho số cổng. Với A, con số này là $8/1 = 8$. Vector B chỉ chạm hai word vì tám phần tử $B[k][j_0+c]$ nằm liền nhau trên một hàng.
+
+Bốn buffer có RAM riêng và chạy song song, nên buffer chậm nhất là A sẽ quyết định nhịp của cả pha đọc. Tile $32 \times 32 \times 32$ cần $16 \times 32 = 512$ lần đọc vector. Với một RAM mỗi bank, pha đọc kéo dài $512 \times 8 = 4096$ chu kỳ thay vì 512, tức chậm hơn 8 lần. Theo báo cáo khối Systolic Array, pha đọc chiếm 512 trong 535 chu kỳ của một tile. Giữ nguyên 23 chu kỳ còn lại, cả tile sẽ mất khoảng $4096 + 23 = 4119$ chu kỳ, gấp khoảng 7,7 lần. Khi đó lưới $8 \times 8$ PE phải đứng chờ dữ liệu khoảng 7/8 thời gian.
+
+Có ba cách để đọc được nhiều word trong một chu kỳ.
+\begin{itemize}
+  \item Dùng cổng thứ hai của block RAM. Block RAM của dòng 7 Series có tối đa hai cổng độc lập~\cite{ug473}, nên cách này chỉ rút từ 8 xuống 4 chu kỳ. Trong thiết kế này, cổng còn lại cũng đã dành cho DMA.
+  \item Ghép nhiều block RAM thành một bộ nhớ nhiều cổng. Mỗi cổng đọc thêm cần một bản sao đầy đủ của dữ liệu~\cite{laforest10}, nên tám cổng đọc tốn gấp tám lần dung lượng.
+  \item Chia bộ nhớ (\textit{memory partitioning}): tách một mảng thành nhiều RAM nhỏ sao cho các phần tử được đọc trong cùng chu kỳ rơi vào các RAM khác nhau~\cite{cong11,wang13}. Công cụ HLS của AMD làm việc này qua pragma \texttt{ARRAY\_PARTITION}. Kiểu chia \textit{cyclic} hệ số $N$ đặt phần tử thứ $n$ vào RAM thứ $n \bmod N$. Cách này tăng số cổng đọc ghi mà không tăng dung lượng, đổi lại số RAM nhiều hơn~\cite{ug1399}.
+\end{itemize}
+
+Thiết kế dùng cách thứ ba, chia \textit{cyclic} theo chỉ số hàng. Sub-bank của A là $i[2{:}0]$, tức hệ số 8, khớp với tám hàng $i_0 \ldots i_0+7$ mà Systolic Array đọc cùng lúc. Vì $i_0$ là bội của 8, tám hàng này luôn rơi vào tám sub-bank khác nhau, nên không bao giờ xung đột. B chỉ cần hệ số 2 theo $j_w[0]$, vì một vector B chạm hai word. Tổng dung lượng không đổi; cái giá là số RAM tăng từ 8 lên 52 cùng các mux ở Bảng~\ref{tab:spm_res}.
+
+\subsubsection{Bố cục dữ liệu của A}
+
+Buffer A giữ nguyên bố cục hàng của DRAM: một word chứa bốn phần tử liền nhau trên cùng một hàng. Nhờ vậy DMA chép thẳng từng word từ DRAM vào SPM, mỗi chu kỳ một word. Cái giá nằm ở phía đọc. Một vector A cần một byte từ mỗi word của 8 hàng, nên mỗi lần đọc bật cả 8 RAM của bank và đọc ra 256 bit chỉ để lấy 64 bit. Ba phần tư số bit đọc ra bị bỏ đi ở mux byte.
+
+Phương án ngược lại là lưu A chuyển vị: một word chứa bốn hàng của cùng một cột $k$. Khi đó vector A chỉ chạm hai word, giống B, nên chỉ cần 2 sub-bank và không bit nào đọc thừa. Đổi lại, mỗi word đến từ DRAM bị tách thành bốn byte nằm ở bốn word SPM khác nhau. DMA hoặc phải ghi từng byte, làm thời gian nạp A tăng từ 256 lên 1024 chu kỳ, gấp đôi thời gian tính một tile. Hoặc DMA phải gom đủ bốn hàng vào một bộ chuyển vị $4 \times 4$ byte rồi mới ghi. Thiết kế chọn giữ bố cục DRAM để đường nạp đơn giản và nhanh nhất, chấp nhận đọc thừa mỗi lần Systolic Array đọc A.
+
+Ở buffer C, năng lượng được tiết kiệm theo cách khác. Lệnh ghi \sig{INT8} chỉ chạm hai word, nên tín hiệu chọn của sub-bank chỉ bật khi byte enable của nó khác 0. Mỗi lần ghi \sig{INT8} vì thế bật 2 RAM thay vì 8.
+
+\subsubsection{Hai bank ping-pong hay một bank}
+
+Với một bank, ba việc của một tile phải nối tiếp nhau: DMA nạp A, B, \textit{bias}, rồi Systolic Array và VPU tính, rồi DMA xuất C. Việc xuất C của tile trước chỉ chồng lên được việc nạp tile sau, vì hai việc dùng hai cổng DMA và hai buffer khác nhau. Với hai bank, DMA đọc ghi trên bank này trong khi Systolic Array và VPU dùng bank kia, nên mỗi tile chỉ tốn thời gian của việc chậm nhất. Bảng~\ref{tab:spm_pingpong} tính thời gian ở trạng thái ổn định cho tile $32 \times 32 \times 32$, với 535 chu kỳ tính của Systolic Array, giả sử mỗi cổng DMA chuyển 1 word mỗi chu kỳ. Nạp một tile mất $256 + 256 + 32 = 544$ chu kỳ. Xuất C mất 256 chu kỳ nếu là \sig{INT8} và 1024 chu kỳ nếu là \sig{INT32}.
+
+\begin{table}[htbp]
+\centering
+\caption{Thời gian một tile $32 \times 32 \times 32$ ở trạng thái ổn định}
+\label{tab:spm_pingpong}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.22} C{0.195} C{0.195} C{0.195} C{0.195}@{}}
+\toprule
+ & \multicolumn{2}{c}{\textbf{C output \sig{INT8}}} & \multicolumn{2}{c}{\textbf{C output \sig{INT32}}} \\
+\cmidrule(lr){2-3}\cmidrule(l){4-5}
+\textbf{Metric} & \textbf{Single bank} & \textbf{Ping-pong} & \textbf{Single bank} & \textbf{Ping-pong} \\
+\midrule
+Công thức (chu kỳ) & $\max(544, 256) + 535$ & $\max(535, 544,$ $256)$ & $\max(544, 1024) + 535$ & $\max(535, 544,$ $1024)$ \\
+Thời gian một tile (chu kỳ) & 1079 & 544 & 1559 & 1024 \\
+Systolic Array bận (\%) & 49,6 & 98,3 & 34,3 & 52,2 \\
+\midrule
+Dung lượng (bit) & 50\,176 & 100\,352 & 50\,176 & 100\,352 \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Hai bank làm mỗi tile nhanh 1,98 lần khi xuất \sig{INT8} và 1,52 lần khi xuất \sig{INT32}, đổi lại dung lượng gấp đôi. Khi xuất \sig{INT8}, thời gian nạp và thời gian tính gần bằng nhau (544 và 535 chu kỳ), nên Systolic Array bận 98\% thời gian. Khi xuất \sig{INT32}, việc xuất 1024 word C trở thành nút cổ chai. Muốn rút ngắn thì phải nới cổng đọc của DMA chứ không phải thêm bank. Kịch bản ping-pong ở mục~\ref{sec:spm_perf} chạy đúng nhịp 544 chu kỳ mỗi pha này, với cả sáu cổng hoạt động.
+
+\subsubsection{Độ trễ cố định và chia quyền theo bank}
+
+Cách thông thường khi nhiều bên dùng chung một RAM là đặt arbiter: bên thua phải dừng và chờ. Ở đây, mỗi sub-bank sẽ cần một arbiter, và Systolic Array, VPU phải có tín hiệu stall. Systolic Array lại chạy theo lịch cố định, không có đường dừng (xem báo cáo khối Systolic Array). Thêm tín hiệu stall vào mảng sẽ đưa trở lại một tín hiệu tỏa tới hàng nghìn thanh ghi.
+
+Thiết kế chia quyền theo bank thay vì phân xử từng lệnh. Main FSM giao một bank cho Systolic Array và VPU, bank còn lại cho DMA, nên khi lập lịch đúng thì hai bên không bao giờ cùng đọc ghi một RAM. Quanh mỗi RAM chỉ còn hai phép so sánh tạo \sig{dma_sel}, \sig{cmp_sel} và một mux địa chỉ 2:1. Khi lập lịch sai, RAM thực hiện lệnh đọc hoặc ghi của DMA và bỏ lệnh của Systolic Array hoặc VPU, còn assertion trong mô phỏng báo lỗi. Mọi lệnh đọc trả dữ liệu sau đúng 1 chu kỳ, đây là điều kiện để Systolic Array và VPU chạy theo lịch cố định.
+
+Về timing, đường từ lệnh tới RAM chỉ gồm phép so sánh vài bit chỉ số và mux địa chỉ. Dữ liệu đọc được chốt trong thanh ghi đầu ra của RAM. Ở chu kỳ sau, dữ liệu chỉ qua mux bank 2:1 và mux byte 4:1 (buffer A) hoặc mux 16:1 trên 32 bit (cổng đọc C của DMA) rồi ra cổng. Không có đường tổ hợp nào đi thẳng từ đầu vào tới đầu ra. Tuy vậy, các mux ra nằm sau thanh ghi của RAM nên cộng thêm vào đường của khối nhận dữ liệu. Systolic Array vì vậy chốt dữ liệu SPM vào một tầng thanh ghi đầu vào trước khi đưa vào PE (mục~\ref{sec:sa}). Toàn khối chỉ có một flip-flop có reset là \sig{o_dr_rvalid}. Nội dung RAM và các thanh ghi chọn không có reset, vì DMA luôn nạp dữ liệu trước khi Systolic Array và VPU đọc.
+
+Bảng~\ref{tab:spm_res} đếm các thành phần phần cứng của khối trực tiếp từ RTL.
+\begin{table}[htbp]
+\centering
+\caption{Thành phần phần cứng của \sig{gemm_local_sram} đếm từ RTL}
+\label{tab:spm_res}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.32} L{0.68}@{}}
+\toprule
+\textbf{Component} & \textbf{Count} \\
+\midrule
+RAM một cổng & A: $16 \times (32 \times 32)$, B: $4 \times (128 \times 32)$, BIAS: $16 \times (4 \times 32)$, C: $16 \times (128 \times 32)$ có byte enable; tổng 52 RAM, $100\,352$ bit \\
+Thanh ghi chọn (không reset) & 9 bit: A 3, B 1, BIAS 1, C 4 \\
+Flip-flop có reset & 1 (\sig{o_dr_rvalid}) \\
+Mux ra & A: 8 lane $\times$ (2:1 bank, 4:1 byte); B: 2:1 trên 64 bit; BIAS: 2:1 trên 256 bit; C: 16:1 trên 32 bit \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\FloatBarrier

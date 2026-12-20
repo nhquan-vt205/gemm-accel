@@ -1,0 +1,209 @@
+\chapter{Cơ sở lý thuyết}
+\label{ch:co_so}
+
+\section{Phép nhân ma trận trong suy luận neural network}
+\label{sec:gemm_nn}
+
+\subsection{GEMM trong lớp fully-connected và lớp tích chập}
+\label{sub:gemm_layer}
+
+Một lớp fully-connected có $N$ neuron, mỗi neuron nhận $K$ đầu vào. Khi đưa vào cùng lúc $M$ mẫu, đầu ra của lớp là
+\begin{equation}
+Y[i][j] = f\Big(\sum_{k=0}^{K-1} X[i][k] \cdot W[k][j] + b[j]\Big), \qquad 0 \le i < M,\ 0 \le j < N,
+\label{eq:fc}
+\end{equation}
+trong đó $X$ là activation $M \times K$, $W$ là trọng số $K \times N$, $b$ là vector bias $N$ phần tử và $f$ là hàm kích hoạt, thường là ReLU. Tổng trong ngoặc chính là GEMM $C = A \cdot B$ với $A = X$ và $B = W$. Phần còn lại, gồm cộng bias và hàm kích hoạt, chỉ làm một lần cho mỗi phần tử của $C$, còn GEMM làm $K$ phép MAC cho mỗi phần tử. Khi $K$ đủ lớn, gần như toàn bộ thời gian tính nằm ở GEMM. Bảng~\ref{tab:anh_xa_lop} là ánh xạ giữa tên toán học và tên dùng trong báo cáo.
+
+\begin{table}[H]
+\centering
+\caption{Ánh xạ lớp fully-connected sang GEMM}
+\label{tab:anh_xa_lop}
+\begin{footnotesize}
+\begin{tabular}{@{}L{0.16} L{0.16} L{0.18} L{0.50}@{}}
+\toprule
+Math & Report & Type & Description \\
+\midrule
+$X$ ($M \times K$) & A & INT8 & Activation: mỗi hàng là một mẫu \\
+$W$ ($K \times N$) & B & INT8 & Trọng số: mỗi cột là một neuron \\
+$XW$ ($M \times N$) & C & INT32 & Tổng tích lũy, chưa có bias \\
+$b$ ($N$) & BIAS & INT32 & Một hằng số cho mỗi cột $j$ \\
+$Y$ ($M \times N$) & Y & INT8 & Đầu ra, là A của lớp kế tiếp \\
+\bottomrule
+\end{tabular}
+\end{footnotesize}
+\end{table}
+
+Lớp tích chập cũng đưa được về GEMM bằng phép im2col. Xét đầu vào có $C_{in}$ kênh, kernel $R \times S$ và $C_{out}$ kernel, cho đầu ra $H_o \times W_o$. Với mỗi vị trí đầu ra, im2col trải $C_{in} \cdot R \cdot S$ giá trị đầu vào mà kernel phủ thành một hàng của A, còn mỗi kernel được trải thành một cột của B. Phép tích chập trở thành GEMM với
+\begin{equation}
+M = H_o \cdot W_o, \qquad K = C_{in} \cdot R \cdot S, \qquad N = C_{out}.
+\label{eq:im2col}
+\end{equation}
+Các giá trị đầu vào nằm trong vùng chồng nhau của hai cửa sổ kernel bị chép lặp trong A, nên im2col tốn thêm bộ nhớ, nhưng đổi lại mọi lớp đều chạy được trên một bộ nhân ma trận duy nhất. Trong đề tài, im2col do phần mềm trên CPU làm trước khi gọi bộ tăng tốc.
+
+\subsection{Chia tile cho ma trận lớn}
+\label{sub:tile}
+
+Mảng tính toán chỉ có $P \times P$ PE, với $P = 8$ trong đề tài. Ma trận C kích thước $M \times N$ được chia thành các tile $P \times P$:
+\begin{equation}
+T_M = \Big\lceil \frac{M}{P} \Big\rceil, \qquad T_N = \Big\lceil \frac{N}{P} \Big\rceil, \qquad N_T = T_M \cdot T_N.
+\label{eq:tile}
+\end{equation}
+Tile $(t_i, t_j)$ phủ các hàng $i \in [t_i P, t_i P + P)$ và các cột $j \in [t_j P, t_j P + P)$ của C. Để tính một tile, mảng cần $P$ hàng của A và $P$ cột của B, mỗi hàng và mỗi cột dài $K$. Tile ở biên phải hoặc biên dưới có thể thiếu hàng hoặc thiếu cột khi $M$ hoặc $N$ không là bội của $P$; khi đó PE ngoài biên vẫn tính nhưng kết quả của chúng bị bỏ khi ghi C.
+
+Mỗi job của bộ tăng tốc xử lý một ma trận có $M$, $N$, $K$ tối đa 32. A, B và BIAS của cả job được nạp một lần vào SPM, rồi Systolic Array duyệt lần lượt $N_T$ tile trên dữ liệu đã nạp. Như vậy mỗi hàng của A được đọc lại $T_N$ lần và mỗi cột của B được đọc lại $T_M$ lần, nhưng chỉ từ SPM, không từ DRAM. Lớp lớn hơn 32 được phần mềm chia thành nhiều job theo Bảng~\ref{tab:chia_lop}.
+
+\begin{table}[H]
+\centering
+\caption{Chia lớp lớn hơn 32 thành nhiều job}
+\label{tab:chia_lop}
+\begin{footnotesize}
+\begin{tabular}{@{}L{0.10} L{0.42} L{0.48}@{}}
+\toprule
+Split & Method & Post-processing \\
+\midrule
+M & Mỗi job lấy 32 hàng của A, ghi 32 hàng kết quả & VPU chạy bình thường, mỗi hàng độc lập \\
+N & Mỗi job lấy một dải cột của B, ghi một dải cột kết quả & VPU chạy bình thường với đoạn BIAS tương ứng \\
+K & Mỗi job tính một tổng riêng phần trên một khúc K & Đặt \sig{POST_EN} $= 0$ cho mọi khúc; CPU cộng các tổng riêng phần rồi tự hậu xử lý \\
+\bottomrule
+\end{tabular}
+\end{footnotesize}
+\end{table}
+
+Khi chia theo K, hậu xử lý không được bật ở từng khúc: bias sẽ bị cộng nhiều lần và requantization sẽ làm trên một tổng chưa đầy đủ.
+
+\section{Lượng tử hóa INT8}
+\label{sec:luong_tu}
+
+\subsection{Lượng tử hóa đối xứng}
+\label{sub:affine}
+
+Neural network được huấn luyện bằng số thực. Để chạy trên phần cứng số nguyên, mỗi tensor số thực $r$ được biểu diễn bằng một số nguyên $q$ nhân với một hệ số scale $s$~\cite{jacob18}. Dạng tổng quát là lượng tử hóa affine $r \approx s (q - z)$, với $z$ là zero point. Đề tài dùng dạng đối xứng, $z = 0$:
+\begin{equation}
+r \approx s \cdot q, \qquad q = \mathrm{clamp}\Big(\mathrm{round}\big(\tfrac{r}{s}\big), -127, 127\Big), \qquad s = \frac{\max |r|}{127}.
+\label{eq:quant}
+\end{equation}
+Với ba scale $s_x$, $s_w$, $s_y$ cho activation, trọng số và đầu ra, tổng trong phương trình~\eqref{eq:fc} trở thành
+\begin{equation}
+\sum_k r_x[i][k] \cdot r_w[k][j] \approx s_x s_w \sum_k q_x[i][k] \cdot q_w[k][j] = s_x s_w \cdot C[i][j].
+\label{eq:scale_c}
+\end{equation}
+C là số nguyên có scale $s_x s_w$. Mỗi tích INT8 có độ lớn không quá $2^{14}$, tổng 32 tích không quá $2^{19}$, nên C dùng INT32 là đủ. Muốn cộng bias trực tiếp vào C, bias phải có cùng scale: $b_q[j] = \mathrm{round}(b[j] / (s_x s_w))$, lưu dưới dạng INT32. Bias vì vậy phải được cộng khi C còn ở INT32, trước khi đưa về INT8; cộng sau khi làm tròn sẽ dồn sai số làm tròn của C và của bias vào nhau.
+
+Dạng đối xứng bỏ được phép trừ zero point ở mọi MAC. Đổi lại, sau ReLU đầu ra chỉ dùng nửa dương của dải INT8, tức mất một bit độ phân giải.
+
+\subsection{Requantization về INT8}
+\label{sub:requant}
+
+Đầu ra cần $q_y$ sao cho $s_y q_y \approx s_x s_w \cdot acc$, với $acc = C + b_q$. Như vậy
+\begin{equation}
+q_y = \mathrm{round}(M \cdot acc), \qquad M = \frac{s_x s_w}{s_y}.
+\label{eq:requant_m}
+\end{equation}
+$M$ là số thực, thường nhỏ hơn 1. Phần cứng không dùng dấu phẩy động, nên $M$ được viết thành một số nguyên nhân với lũy thừa của 2~\cite{jacob18}:
+\begin{equation}
+M \approx M_0 \cdot 2^{-(31 + sh)}, \qquad M_0 \in [2^{30}, 2^{31}), \quad sh \in \{0, \ldots, 31\}.
+\label{eq:m0}
+\end{equation}
+$M_0$ và $sh$ được tính một lần trên PC cho mỗi lớp. Phép nhân với $M$ khi đó chỉ còn một phép nhân số nguyên và một phép dịch phải. Cộng thêm $2^{30 + sh}$ trước khi dịch $31 + sh$ bit cho làm tròn nửa lên. Sau đó ReLU tùy chọn đưa số âm về 0 và kết quả được kẹp về $[-128, 127]$. Đây đúng là phương trình~\eqref{eq:requant} mà VPU hiện thực.
+
+Lấy ví dụ $s_x = 0{,}05$, $s_w = 0{,}02$, $s_y = 0{,}04$. Khi đó $M = 0{,}025 = 0{,}8 \cdot 2^{-5}$, cho $M_0 = \mathrm{round}(0{,}8 \cdot 2^{31}) = 1\,717\,986\,918$ và $sh = 5$. Với $C[0][0] = -58$ và $b_q[0] = 500$, $acc = 442$ và $q_y = \lfloor (442 \cdot M_0 + 2^{35}) / 2^{36} \rfloor = 11$, khớp với $442 \cdot 0{,}025 = 11{,}05$. Golden model ở mục~\ref{sec:golden} dùng chính ví dụ này để tự kiểm tra.
+
+\section{Kiến trúc systolic array}
+\label{sec:systolic}
+
+\subsection{Nguyên lý systolic}
+\label{sub:systolic_nl}
+
+Systolic array là một lưới PE giống nhau, mỗi PE chỉ trao đổi dữ liệu với PE kề nó qua thanh ghi~\cite{kung82}. Dữ liệu được đọc từ bộ nhớ một lần ở biên mảng, rồi được truyền qua từng PE và được mỗi PE dùng lại. Số lần đọc bộ nhớ vì vậy tăng theo cạnh của mảng, còn số phép tính tăng theo diện tích. Mọi dây nối đều ngắn và cục bộ, nên tăng kích thước mảng không làm dài đường tín hiệu giữa hai thanh ghi.
+
+\begin{figure}[H]
+\centering
+\begin{tikzpicture}[font=\scriptsize\sffamily, x=1.6cm, y=1.1cm,
+  pe/.style={draw, minimum size=0.75cm, fill=gray!10},
+  arr/.style={-{Stealth[length=1.4mm]}}]
+  \foreach \r in {0,1,2} \foreach \c in {0,1,2} \node[pe] (p\r\c) at (\c,-\r) {PE$_{\r\c}$};
+  \foreach \r in {0,1,2} {
+    \node[anchor=east] (a\r) at (-0.9,-\r) {$A[\r][\cdot]$ trễ \r};
+    \draw[arr] (a\r) -- (p\r0);
+    \foreach \c/\n in {0/1,1/2} \draw[arr] (p\r\c) -- (p\r\n);
+  }
+  \foreach \c in {0,1,2} {
+    \node[align=center] (b\c) at (\c,1.15) {$B[\cdot][\c]$\\trễ \c};
+    \draw[arr] (b\c) -- (p0\c);
+    \foreach \r/\n in {0/1,1/2} \draw[arr] (p\r\c) -- (p\n\c);
+  }
+  \node[align=left, anchor=west] at (2.6,-1) {PE$_{rc}$ giữ $C[r][c]$\\$acc \mathrel{+}= a \cdot b$ mỗi chu kỳ};
+\end{tikzpicture}
+\caption{Systolic array $3 \times 3$ output-stationary: A đi từ trái sang, B đi từ trên xuống}
+\label{fig:systolic_3x3}
+\end{figure}
+
+Hình~\ref{fig:systolic_3x3} là một mảng $3 \times 3$ output-stationary. Hàng $r$ của A đi vào từ bên trái, trễ $r$ chu kỳ so với hàng 0; cột $c$ của B đi vào từ trên xuống, trễ $c$ chu kỳ so với cột 0. Nhờ độ trễ này, $A[r][k]$ và $B[k][c]$ gặp nhau đúng ở PE$_{rc}$ trong cùng một chu kỳ. Mỗi PE cộng dồn tích vào thanh ghi của nó; sau $K$ lượt, PE$_{rc}$ giữ $C[r][c]$ của tile. Từ lúc phần tử đầu tiên vào mảng tới lúc PE góc dưới phải nhận phần tử cuối cùng mất $K + 2(P-1)$ chu kỳ.
+
+\subsection{Các dataflow output-stationary, weight-stationary và input-stationary}
+\label{sub:dataflow}
+
+Dataflow là cách chọn đại lượng nào đứng yên trong PE và đại lượng nào di chuyển qua mảng~\cite{chen16,samajdar18}. Bảng~\ref{tab:dataflow} so ba dataflow phổ biến cho GEMM.
+
+\begin{table}[H]
+\centering
+\caption{So sánh ba dataflow của systolic array}
+\label{tab:dataflow}
+\begin{footnotesize}
+\begin{tabular}{@{}L{0.20} L{0.27} L{0.27} L{0.26}@{}}
+\toprule
+Criterion & Output-stationary (OS) & Weight-stationary (WS) & Input-stationary (IS) \\
+\midrule
+Đứng yên trong PE & Tổng tích lũy C & Trọng số B & Activation A \\
+Di chuyển & A và B & A, tổng riêng phần & B, tổng riêng phần \\
+Tổng tích lũy & Ở trong PE suốt $K$ chu kỳ & Đi dọc theo cột, cộng dần qua từng PE & Đi dọc theo cột, cộng dần qua từng PE \\
+Độ rộng dữ liệu giữa PE & INT8 & INT32 cho tổng riêng phần & INT32 cho tổng riêng phần \\
+Chiều dài $K$ mỗi lượt & Tùy ý, không đổi kích thước mảng & Bị giới hạn bởi số hàng PE & Bị giới hạn bởi số hàng PE \\
+Chi phí đổi tile & Xả $P^2$ kết quả ra ngoài & Nạp lại $P^2$ trọng số & Nạp lại $P^2$ activation \\
+\bottomrule
+\end{tabular}
+\end{footnotesize}
+\end{table}
+
+Với OS, tổng tích lũy không rời PE cho tới khi tile xong, nên dây nối giữa các PE chỉ mang INT8 và một tile tính trọn chiều $K$ trong một lượt. Cái giá là phải xả $P^2$ kết quả INT32 ra ngoài sau mỗi tile. WS hợp khi cùng một bộ trọng số được dùng cho rất nhiều activation, như ở TPU~\cite{jouppi17}; khi đó chi phí nạp trọng số được chia cho nhiều lượt tính. Trong đề tài, $K \le 32$ và mỗi job chỉ có ít tile, nên OS cho lịch đơn giản nhất: mỗi tile tốn đúng $K$ chu kỳ tính cộng một độ trễ cố định, không phụ thuộc vào việc trọng số có được dùng lại hay không.
+
+\section{Giao diện AXI4 và SoC Chipyard}
+\label{sec:axi}
+
+\subsection{AXI4-Lite và AXI4-Full}
+\label{sub:axi4}
+
+AXI4 là giao thức bus trong họ AMBA của ARM~\cite{arm_axi}. Một giao diện AXI4 có năm kênh độc lập, Bảng~\ref{tab:axi_kenh}. Mỗi kênh dùng một cặp tín hiệu handshake \sig{VALID} và \sig{READY}: bên gửi bật \sig{VALID} khi dữ liệu trên kênh hợp lệ, bên nhận bật \sig{READY} khi nhận được, và dữ liệu chỉ được chuyển ở cạnh clock mà cả hai cùng bằng 1. Bên gửi không được chờ \sig{READY} rồi mới bật \sig{VALID}, và khi đã bật \sig{VALID} thì phải giữ nguyên dữ liệu tới khi handshake xong. Hai quy tắc này tránh deadlock giữa hai bên.
+
+\begin{table}[H]
+\centering
+\caption{Năm kênh của AXI4}
+\label{tab:axi_kenh}
+\begin{footnotesize}
+\begin{tabular}{@{}L{0.12} L{0.20} L{0.68}@{}}
+\toprule
+Channel & Direction & Content \\
+\midrule
+AW & Master $\to$ Slave & Địa chỉ ghi, độ dài burst, kích thước beat, kiểu burst \\
+W & Master $\to$ Slave & Dữ liệu ghi, byte strobe, \sig{WLAST} ở beat cuối \\
+B & Slave $\to$ Master & Phản hồi ghi: OKAY hoặc SLVERR, DECERR \\
+AR & Master $\to$ Slave & Địa chỉ đọc, độ dài burst, kích thước beat, kiểu burst \\
+R & Slave $\to$ Master & Dữ liệu đọc, phản hồi, \sig{RLAST} ở beat cuối \\
+\bottomrule
+\end{tabular}
+\end{footnotesize}
+\end{table}
+
+AXI4-Full cho phép một địa chỉ đi kèm một burst nhiều beat. Với burst kiểu INCR, địa chỉ tăng dần theo từng beat, và một burst dài tối đa 256 beat. Một burst không được vượt qua biên 4~KiB của không gian địa chỉ, nên DMA phải cắt các đoạn dữ liệu nằm ngang biên này thành hai burst. Phản hồi lỗi SLVERR cho biết slave đã nhận giao dịch nhưng không xử lý được; DMA phải báo lỗi này lên Main FSM. AXI4-Lite là tập con của AXI4: mỗi giao dịch chỉ có một beat, dữ liệu rộng 32 hoặc 64 bit, không có ID và không có burst. AXI4-Lite đủ cho việc CPU đọc ghi thanh ghi, còn AXI4-Full cần cho việc chuyển khối dữ liệu lớn.
+
+\subsection{Bộ tăng tốc như thiết bị ngoại vi trong SoC Chipyard}
+\label{sub:chipyard}
+
+Chipyard là framework mã nguồn mở để dựng SoC RISC-V~\cite{amid20}, dùng Rocket Chip~\cite{asanovic16} để sinh lõi Rocket, hệ thống bus và bộ điều khiển bộ nhớ. Lõi Rocket chạy tập lệnh RV32IMAC trong cấu hình của đề tài. Một bộ tăng tốc có thể nối vào SoC theo hai cách. Cách thứ nhất là lệnh tùy biến qua giao diện RoCC gắn chặt với lõi, như Gemmini~\cite{genc21}. Cách thứ hai là thiết bị ngoại vi trên bus: CPU đọc ghi thanh ghi qua vùng địa chỉ ánh xạ bộ nhớ (Memory-Mapped I/O - MMIO), còn bộ tăng tốc tự đọc ghi DRAM qua một cổng master của riêng nó.
+
+Đề tài chọn cách thứ hai. Bộ tăng tốc không phụ thuộc vào lõi CPU, và giao diện chỉ là AXI4-Lite cho MMIO cùng AXI4-Full cho DMA, nên có thể kiểm chứng độc lập bằng testbench mà không cần mô hình lõi Rocket. CPU chỉ cần biết địa chỉ thanh ghi; firmware ghi địa chỉ chuỗi descriptor, ghi START rồi đọc \sig{STATUS} cho tới khi xong.
+
+\section{Kết luận chương 2}
+\label{sec:kl_ch2}
+
+Chương~\ref{ch:dac_ta} và chương~\ref{ch:thiet_ke} dùng lại ba điều từ chương này. Dataflow output-stationary quyết định cách Systolic Array đọc A, B và xả kết quả theo row segment. Phương trình requantization~\eqref{eq:requant_m} và~\eqref{eq:m0} quyết định độ rộng bộ nhân và cách làm tròn của VPU. Quy tắc handshake, burst INCR và biên 4~KiB của AXI4 quyết định cách Register File nhận giao dịch và cách DMA Engine cắt burst.

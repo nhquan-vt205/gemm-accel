@@ -1,0 +1,234 @@
+\chapter{Đặc tả bộ tăng tốc gemm\_accel}
+\label{ch:dac_ta}
+
+\section{Yêu cầu chức năng}
+\label{sec:yeu_cau}
+
+Mỗi lần chạy, bộ tăng tốc xử lý một chuỗi descriptor do CPU dựng sẵn trong DRAM, và mỗi descriptor là một job tính $C = A \times B$ với A có kích thước $M \times K$, B có kích thước $K \times N$, cả hai là số nguyên có dấu 8 bit (INT8), còn C tích lũy trên số nguyên có dấu 32 bit (INT32). Một descriptor giới hạn $1 \le M \le 32$ và $N, K \in \{4, 8, \dots, 32\}$. Ma trận lớn hơn được phần mềm chia thành nhiều descriptor theo từng dải 32 hàng, 32 cột hoặc 32 phần tử của chiều K.
+
+Kết quả ra DRAM ở một trong hai dạng, do bit \sig{POST_EN} của descriptor chọn. Khi \sig{POST_EN = 0}, C được ghi nguyên dạng \sig{INT32}. Khi \sig{POST_EN = 1}, VPU cộng bias theo cột, lượng tử hóa lại về \sig{INT8}, áp ReLU nếu \sig{RELU_EN = 1} rồi kẹp về $[-128, 127]$:
+\begin{align}
+acc &= C[i][j] + bias[j] \pmod{2^{32}}, \nonumber\\
+y &= \left(acc \cdot M_0 + 2^{30+sh}\right) \gg (31 + sh), \label{eq:requant}\\
+Y[i][j] &= \min\!\left(\max\!\left(y', -128\right), 127\right), \quad y' = \begin{cases} \max(y, 0) & \text{nếu } \sig{RELU_EN} = 1 \\ y & \text{nếu không} \end{cases} \nonumber
+\end{align}
+trong đó $M_0$ là hệ số INT32 có dấu và $sh \in [0, 31]$, cả hai lấy từ descriptor. Phép dịch là dịch số học trên 64 bit, nên kết quả làm tròn nửa lên. Kết quả trong DRAM phải khớp từng bit với mô hình tham chiếu Python ở mục~\ref{sec:golden}, áp lần lượt cho từng descriptor theo đúng thứ tự chuỗi, bất kể các pha của những descriptor kế nhau đã chạy chồng nhau tới mức nào.
+
+CPU không theo dõi từng job. CPU ghi địa chỉ descriptor đầu vào \sig{DESC_PTR}, ghi bit START, rồi đọc \sig{STATUS} theo kiểu polling cho tới khi thấy DONE hoặc ERROR. Thiết kế không có ngắt, không hỗ trợ $C \mathrel{+}= A \times B$, không có bộ nhớ ảo và không cho lập trình một phép GEMM trực tiếp qua thanh ghi.
+
+\section{Thông số thiết kế}
+\label{sec:thong_so}
+
+\begin{table}[htbp]
+\centering
+\caption{Thông số thiết kế của gemm\_accel}
+\label{tab:thong_so}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.30} L{0.24} L{0.46}@{}}
+\toprule
+\textbf{Parameter} & \textbf{Value} & \textbf{Description} \\
+\midrule
+\sig{PE_ARRAY_SIZE} ($P$) & 8 & Lưới $8 \times 8$ PE; giá trị khác bị chặn lúc elaboration \\
+\sig{MAX_DIM} & 32 & Giới hạn M, N, K của một descriptor \\
+\sig{AB_VEC_WIDTH} & 64 bit & Một vector A hoặc B đọc từ SPM, $8P$ \\
+\sig{ROW_VEC_WIDTH} & 256 bit & Một row segment từ Systolic Array qua VPU tới buffer C, $32P$ \\
+\sig{AXI_DATA_WIDTH} & 32 bit & Cả AXI4-Lite và AXI4-Full \\
+\sig{MAX_BURST_BEATS} & 16 & Độ dài burst AXI4 tối đa; miền tham số 1 … 256 \\
+\sig{WFIFO_DEPTH} & 4 word & Hàng đợi ghi của DMA \\
+\sig{VPU_LATENCY} & 4 chu kỳ & $3 + \sig{VPU_MUL_STAGES}$, với \sig{VPU_MUL_STAGES} $= 1$ \\
+Buffer A / B / C / BIAS & 256 / 256 / 1024 / 32 word & Mỗi bank; hai bank mỗi buffer, tổng 3136 word (12,25 KiB) \\
+\sig{SRAM_RD_LAT} & 1 chu kỳ & Độ trễ đọc của mọi cổng SPM \\
+Burst chưa kết thúc & 1 đọc + 1 ghi & Mỗi kênh DMA giữ tối đa một burst đang chạy \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Mọi hằng số dùng chung nằm trong \sig{gemm_pkg.sv}: \sig{MAX_DIM}, \sig{VPU_LATENCY}, mã lỗi, offset thanh ghi, mã đích của lệnh đọc DMA và mã định dạng của C. Systolic Array và VPU cùng lấy \sig{VPU_LATENCY} từ gói này, và cả hai kiểm tra giá trị lúc elaboration, vì Systolic Array cần biết độ trễ của VPU để phát \sig{o_pe_done} đúng chu kỳ row segment cuối cùng đã vào buffer C. Toàn bộ thiết kế chạy trên một miền clock \sig{clk}, không có clock gating hay chia clock.
+
+\section{Giao diện với SoC}
+\label{sec:giao_dien_soc}
+
+\sig{gemm_accel_top} nối vào SoC Chipyard qua hai cổng: CPU cấu hình qua giao diện AXI4-Lite Slave, còn bộ tăng tốc đọc và ghi dữ liệu ma trận trực tiếp với DRAM qua giao diện AXI4-Full Master. Hai cổng đều rộng 32 bit dữ liệu. Bảng~\ref{tab:top_ports} gom tín hiệu theo kênh; tên đầy đủ có tiền tố \sig{s_axi_} cho cổng slave và \sig{m_axi_} cho cổng master.
+
+\begin{table}[htbp]
+\centering
+\caption{Cổng giao tiếp của gemm\_accel\_top}
+\label{tab:top_ports}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.31} C{0.10} C{0.15} L{0.44}@{}}
+\toprule
+\textbf{Signal} & \textbf{Width} & \textbf{Direction} & \textbf{Description} \\
+\midrule
+\sig{clk} & 1 & In & Clock duy nhất, mọi flip-flop cập nhật ở cạnh lên \\
+\sig{rst_n} & 1 & In & Reset tích cực mức thấp, bất đồng bộ; được đồng bộ lại bằng \sig{gemm_reset_sync} \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{AXI4-Lite Slave (MMIO)}} \\
+\sig{awaddr}, \sig{awvalid} / \sig{awready} & 32, 1 / 1 & In / Out & Kênh địa chỉ ghi \\
+\sig{wdata}, \sig{wstrb}, \sig{wvalid} / \sig{wready} & 32, 4, 1 / 1 & In / Out & Kênh dữ liệu ghi \\
+\sig{bresp}, \sig{bvalid} / \sig{bready} & 2, 1 / 1 & Out / In & Kênh phản hồi ghi \\
+\sig{araddr}, \sig{arvalid} / \sig{arready} & 32, 1 / 1 & In / Out & Kênh địa chỉ đọc \\
+\sig{rdata}, \sig{rresp}, \sig{rvalid} / \sig{rready} & 32, 2, 1 / 1 & Out / In & Kênh dữ liệu đọc \\
+\midrule
+\multicolumn{4}{@{}l}{\textit{AXI4-Full Master (DMA)}} \\
+\sig{araddr}, \sig{arlen}, \sig{arsize}, \sig{arburst}, \sig{arvalid} / \sig{arready} & 32, 8, 3, 2, 1 / 1 & Out / In & Địa chỉ đọc; burst INCR, mỗi beat 4 byte \\
+\sig{rdata}, \sig{rresp}, \sig{rlast}, \sig{rvalid} / \sig{rready} & 32, 2, 1, 1 / 1 & In / Out & Dữ liệu đọc \\
+\sig{awaddr}, \sig{awlen}, \sig{awsize}, \sig{awburst}, \sig{awvalid} / \sig{awready} & 32, 8, 3, 2, 1 / 1 & Out / In & Địa chỉ ghi \\
+\sig{wdata}, \sig{wstrb}, \sig{wlast}, \sig{wvalid} / \sig{wready} & 32, 4, 1, 1 / 1 & Out / In & Dữ liệu ghi; \sig{wstrb} luôn bằng \sig{4'b1111} \\
+\sig{bresp}, \sig{bvalid} / \sig{bready} & 2, 1 / 1 & In / Out & Phản hồi ghi \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Cổng master không phát ID, không dùng burst kiểu WRAP hay FIXED và không ghi từng byte. Vì N và K là bội của 4 và mọi địa chỉ cơ sở căn 4 byte, mỗi hàng ma trận bắt đầu và kết thúc đúng biên word, nên \sig{wstrb} luôn bằng \sig{4'b1111}. Hai tham số của top là \sig{PE_ARRAY_SIZE} và \sig{MAX_BURST_BEATS}; testbench mức hệ thống dùng tham số thứ hai để đo ảnh hưởng của độ dài burst ở mục~\ref{sec:hieu_nang}.
+
+\section{Bản đồ thanh ghi}
+\label{sec:ban_do_thanh_ghi}
+
+Vùng MMIO rộng 4 KiB, mỗi thanh ghi rộng 32 bit. Các offset \sig{0x008} … \sig{0x024} và \sig{0x03C} dự trữ: đọc ra 0, ghi bị bỏ qua.
+
+\begin{table}[htbp]
+\centering
+\caption{Bản đồ thanh ghi của gemm\_accel}
+\label{tab:reg_map}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.10} L{0.19} C{0.10} L{0.17} L{0.44}@{}}
+\toprule
+\textbf{Offset} & \textbf{Register} & \textbf{Access} & \textbf{Reset} & \textbf{Description} \\
+\midrule
+\sig{0x000} & \sig{CTRL} & W & \sig{0x0000_0000} & [1] SOFT\_RESET, [2] START; chỉ có hiệu lực khi \sig{wstrb[0] = 1}; SOFT\_RESET thắng START \\
+\sig{0x004} & \sig{STATUS} & RO & \sig{0x0000_0000} & [0] DONE, [1] BUSY, [2] ERROR, [7:4] ERR\_CODE \\
+\sig{0x028} & \sig{HW_CONFIG} & RO & \sig{0x1100_2008} & [7:0] P = 8, [15:8] MAX\_DIM = 32, [31:24] phiên bản đặc tả \\
+\sig{0x02C} & \sig{PERF_TOTAL} & RO & 0 & Số chu kỳ BUSY của tác vụ \\
+\sig{0x030} & \sig{PERF_LOAD} & RO & 0 & Số chu kỳ có ít nhất một pha LOAD đang chạy, không tính FETCH \\
+\sig{0x034} & \sig{PERF_COMPUTE} & RO & 0 & Số chu kỳ có pha COMPUTE đang chạy \\
+\sig{0x038} & \sig{PERF_STORE} & RO & 0 & Số chu kỳ có pha STORE\_C đang chạy \\
+\sig{0x040} & \sig{DESC_PTR} & RW & 0 & Địa chỉ descriptor đầu chuỗi, căn 64 byte \\
+\sig{0x044} & \sig{ERR_DESC_ADDR} & RO & 0 & Địa chỉ descriptor bị lỗi \\
+\sig{0x048} & \sig{DESC_DONE_CNT} & RO & 0 & Số descriptor đã ghi xong kết quả \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+\begin{table}[htbp]
+\centering
+\caption{Mã lỗi trong STATUS[7:4]}
+\label{tab:err_code}
+\begingroup\footnotesize
+\begin{tabular}{@{}C{0.10} L{0.20} L{0.70}@{}}
+\toprule
+\textbf{Code} & \textbf{Name} & \textbf{Cause} \\
+\midrule
+0 & \sig{ERR_NONE} & Không lỗi \\
+1 & \sig{ERR_CFG} & Descriptor sai điều kiện, hoặc \sig{DESC_PTR} không căn 64 byte \\
+2 & \sig{ERR_AXI_RD} & Phản hồi lỗi trên kênh đọc khi nạp A, B hoặc bias \\
+3 & \sig{ERR_AXI_WR} & Phản hồi lỗi trên kênh ghi khi ghi C \\
+4 & \sig{ERR_FETCH} & Phản hồi lỗi khi đọc descriptor \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Bốn bộ đếm PERF đếm theo pha chứ không theo job. Khi các pha chạy chồng, tổng \sig{PERF_LOAD + PERF_COMPUTE + PERF_STORE} có thể lớn hơn \sig{PERF_TOTAL}, và phần chênh chính là số chu kỳ chồng pha. Bộ đếm bão hòa ở \sig{0xFFFF_FFFF} thay vì quay về 0, và được xóa khi START tiếp theo được chấp nhận.
+
+\section{Luồng vận hành một job}
+\label{sec:luong_job}
+
+\subsection{Descriptor}
+\label{sub:descriptor}
+
+Một descriptor gồm 16 word (64 byte), căn 64 byte trong DRAM. Bảng~\ref{tab:desc} cho bố cục từng word.
+
+\begin{table}[htbp]
+\centering
+\caption{Bố cục descriptor}
+\label{tab:desc}
+\begingroup\footnotesize
+\begin{tabular}{@{}C{0.10} L{0.18} L{0.72}@{}}
+\toprule
+\textbf{Word} & \textbf{Field} & \textbf{Description} \\
+\midrule
+0 & \sig{DIM} & [7:0] M, [15:8] N, [23:16] K; [31:24] phải bằng 0 \\
+1 & \sig{A_ADDR} & Địa chỉ byte của $A[0][0]$ \\
+2 & \sig{B_ADDR} & Địa chỉ byte của $B[0][0]$; bỏ qua khi \sig{REUSE_B = 1} \\
+3 & \sig{C_ADDR} & Địa chỉ byte của $C[0][0]$ hoặc $Y[0][0]$ \\
+4 & \sig{LDA}, \sig{LDB} & Stride theo hàng của A và B, tính bằng byte; 0 nghĩa là các hàng liền nhau \\
+5 & \sig{LDC} & Stride theo hàng của C hoặc Y \\
+6 & \sig{FLAGS} & [0] \sig{LAST}, [1] \sig{WAIT_PREV}, [2] \sig{REUSE_B}, [3] \sig{POST_EN}, [4] \sig{RELU_EN} \\
+7 & \sig{NEXT_PTR} & Địa chỉ descriptor kế tiếp, căn 64 byte; bỏ qua khi \sig{LAST = 1} \\
+8 & \sig{BIAS_ADDR} & Địa chỉ của $bias[0]$; chỉ dùng khi \sig{POST_EN = 1} \\
+9 & \sig{QM0} & Hệ số $M_0$, INT32 có dấu \\
+10 & \sig{QSHIFT} & [4:0] lượng dịch $sh$ \\
+11 & \sig{TAG} & Phần mềm tự dùng, phần cứng không đọc \\
+12 … 15 & & Dự trữ, phải bằng 0 \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+CPU nối các descriptor thành chuỗi qua \sig{NEXT_PTR}, và descriptor cuối có \sig{LAST = 1}. Ba cờ còn lại cho phép phần mềm ghép các job thành một lớp neural network. \sig{REUSE_B = 1} báo job dùng lại ma trận B đang nằm trong SPM của job trước, nên pha nạp B được bỏ qua; cờ này chỉ hợp lệ khi K và N bằng của descriptor ngay trước. \sig{WAIT_PREV = 1} buộc job chờ job trước ghi xong kết quả ra DRAM rồi mới nạp A, dùng khi A của job này là đầu ra của job trước. \sig{POST_EN} và \sig{RELU_EN} chọn dạng kết quả như mục~\ref{sec:yeu_cau}.
+
+Sau khi đọc đủ 16 word, Main FSM kiểm tra descriptor trong một chu kỳ. Descriptor sai bất kỳ điều kiện nào dưới đây thì job lỗi với mã 1:
+\begin{itemize}
+  \item M nằm ngoài $[1, 32]$, hoặc N, K không thuộc $\{4, 8, \dots, 32\}$;
+  \item một địa chỉ được dùng không căn 4 byte, hoặc \sig{NEXT_PTR} không căn 64 byte khi \sig{LAST = 0};
+  \item một stride khác 0 mà nhỏ hơn độ dài hàng hoặc không là bội của 4;
+  \item một bit hay word dự trữ khác 0;
+  \item \sig{RELU_EN = 1} trong khi \sig{POST_EN = 0};
+  \item \sig{REUSE_B = 1} ở descriptor đầu chuỗi, hoặc K, N khác descriptor ngay trước.
+\end{itemize}
+
+\subsection{Các pha nạp, tính và ghi kết quả}
+\label{sub:cac_pha}
+
+Mỗi job đi qua bảy pha theo thứ tự cố định: FETCH đọc descriptor, kiểm tra, LOAD\_BIAS khi \sig{POST_EN = 1}, LOAD\_A, LOAD\_B khi \sig{REUSE_B = 0}, COMPUTE và STORE\_C. Main FSM chia các pha cho ba engine chạy độc lập: engine Đọc lo FETCH, kiểm tra và các pha LOAD, engine Tính lo COMPUTE, còn engine Ghi lo STORE\_C.
+
+\begin{table}[htbp]
+\centering
+\caption{Các pha của một job và lệnh DMA tương ứng}
+\label{tab:phases}
+\begingroup\footnotesize
+\begin{tabular}{@{}L{0.17} L{0.15} L{0.36} L{0.32}@{}}
+\toprule
+\textbf{Phase} & \textbf{Block} & \textbf{Work} & \textbf{DMA command (rows × words)} \\
+\midrule
+FETCH & DMA & Đọc 16 word descriptor, trả thẳng về Main FSM & Đọc, $1 \times 16$ \\
+Kiểm tra & Main FSM & Kiểm điều kiện hợp lệ, một chu kỳ & không \\
+LOAD\_BIAS & DMA & Nạp N word bias vào bank BIAS & Đọc, $1 \times N$ \\
+LOAD\_A & DMA & Nạp A vào bank A & Đọc, $M \times K/4$ \\
+LOAD\_B & DMA & Nạp B vào bank B & Đọc, $K \times N/4$ \\
+COMPUTE & Systolic Array, VPU & Tính mọi tile, hậu xử lý, ghi bank C & không \\
+STORE\_C & DMA & Ghi C hoặc Y ra DRAM & Ghi, $M \times N$ hoặc $M \times N/4$ \\
+\bottomrule
+\end{tabular}
+\endgroup
+\end{table}
+
+Mỗi buffer của SPM có hai bank. Engine Tính dùng một bank trong khi engine Đọc nạp job sau vào bank kia, còn engine Ghi đọc C của job trước từ bank C mà engine Tính vừa rời đi. Nhờ vậy, trong cùng một chu kỳ, ba engine có thể đang làm ba job khác nhau. Main FSM chỉ cho một pha bắt đầu khi bank nó cần đã được pha trước giải phóng, và mỗi bank chỉ có một bên đọc ghi trong một chu kỳ, nên mỗi bank chỉ cần RAM một cổng.
+
+\begin{figure}[htbp]
+\centering
+\begin{tikzpicture}[x=1.15cm,y=0.62cm,font=\scriptsize\sffamily]
+  \foreach \y/\n in {0/Engine Ghi,1/Engine Tính,2/Engine Đọc} \node[anchor=east] at (-0.1,\y+0.4) {\n};
+  \foreach \x/\w/\t in {0/1.0/{F0},1.0/2.0/{LOAD 0},3.0/1.0/{F1},4.0/2.0/{LOAD 1},6.0/1.0/{F2},7.0/2.0/{LOAD 2}}
+    \draw[fill=gray!25] (\x,2.05) rectangle ++(\w,0.7) node[midway] {\t};
+  \foreach \x/\t in {3.0/{COMPUTE 0},6.0/{COMPUTE 1},9.0/{COMPUTE 2}}
+    \draw[fill=gray!50] (\x,1.05) rectangle ++(2.4,0.7) node[midway] {\t};
+  \foreach \x/\t in {5.4/{STORE 0},8.4/{STORE 1}}
+    \draw[fill=gray!10] (\x,0.05) rectangle ++(2.4,0.7) node[midway] {\t};
+  \draw[->] (0,-0.4) -- (11.8,-0.4) node[right] {t};
+\end{tikzpicture}
+\caption{Ba engine chạy chồng trên ba job liên tiếp (trục thời gian không theo tỉ lệ)}
+\label{fig:phase_overlap}
+\end{figure}
+
+Engine Đọc làm xong mọi pha LOAD của job $d$ rồi mới đọc descriptor $d+1$, nên mỗi descriptor được đọc đúng một lần và theo đúng thứ tự chuỗi. Khi một job lỗi, Main FSM không bắt đầu thêm pha nào của job đó và các job sau, nhưng để các pha đã bắt đầu chạy hết và để các job trước ghi xong kết quả. Nếu nhiều job cùng lỗi, Main FSM giữ lỗi của job có thứ tự nhỏ nhất, ghi địa chỉ descriptor đó vào \sig{ERR_DESC_ADDR}, rồi mới bật ERROR.
+
+Soft reset dừng tác vụ mà không chạm vào chân reset của flip-flop. Khi CPU ghi SOFT\_RESET, Main FSM ngừng phát lệnh mới, gửi abort tới kênh DMA đang bận, chờ burst đã phát chạy hết, rồi phát xung \sig{soft_clr} một chu kỳ tới mọi khối. Sau xung này, \sig{STATUS} về 0 và tác vụ bị hủy không báo DONE cũng không báo ERROR.
+
+\section{Kết luận chương 4}
+\label{sec:kl_ch4}
+
+Đặc tả đặt ba ràng buộc lên các khối ở chương~\ref{ch:thiet_ke}. Thứ nhất, SPM phải trả dữ liệu đọc sau đúng một chu kỳ ở mọi cổng, vì Systolic Array và VPU chạy theo lịch cố định, không có handshake. Thứ hai, SPM phải cho DMA đọc ghi một bank trong khi Systolic Array và VPU dùng bank kia, để ba engine chạy chồng nhau. Thứ ba, Main FSM phải giữ thứ tự pha trong một job và thứ tự job trong chuỗi, cả khi có lỗi lẫn khi soft reset, vì kết quả cuối phải khớp từng bit với mô hình chạy tuần tự.
