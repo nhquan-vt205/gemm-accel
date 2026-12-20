@@ -17,7 +17,7 @@ Cột ``Theory'' tính bằng công thức~(\ref{eq:sa_t}) và mô hình GEMM th
 Thời gian tính $T$ & Từ chu kỳ có \sig{i_pe_start} tới chu kỳ có \sig{o_pe_done}. & chu kỳ \\
 Row segment đầu tiên & Chu kỳ đầu tiên có \sig{o_row_valid = 1}. & chu kỳ \\
 Số row segment & Số chu kỳ có \sig{o_row_valid = 1} trong lượt tính. & row segment \\
-Phần tử sai & Số phần tử C ở lane có mặt nạ 1 khác kết quả của mô hình tham chiếu. & phần tử \\
+Phần tử sai & Số phần tử C ở lane có bit mask bằng 1 khác kết quả của mô hình tham chiếu. & phần tử \\
 Thông lượng & Số MAC có ích $M \cdot N \cdot K$ chia cho $T$. & MAC/chu kỳ \\
 Tỉ lệ sử dụng PE & Thông lượng chia cho 64 MAC/chu kỳ của lưới $8 \times 8$. & \% \\
 \bottomrule
@@ -82,4 +82,4 @@ Số đo trùng với lý thuyết ở mọi tiêu chí, và cả 1024 phần t�
 \subsection{Kiểm chứng chức năng}
 \label{sec:sa_verify}
 
-Giá trị kỳ vọng do hai mô hình Python tính. Mô hình GEMM tham chiếu tính kết quả C, còn mô hình chu kỳ của array tính thời điểm của từng lần đọc, từng row segment và \sig{o_pe_done}. Testbench so mọi lệnh đọc, \sig{o_busy}, \sig{o_pe_done} và từng row segment với kỳ vọng ở đúng chu kỳ. Một SVA checker kiểm tra thêm các quy tắc giao diện. Bộ kiểm thử gồm 11 testcase có hướng và 3 testcase ngẫu nhiên. Các testcase phủ M, N không là bội của 8, K từ 4 tới 32 và giá trị biên \sig{INT8}. Chúng cũng phủ các lượt tính liền nhau, lệnh bắt đầu đến khi khối đang bận, soft clear và reset giữa lượt tính. Sau khi thêm tầng đầu vào, cả 14 testcase đạt PASS trên Questa Sim 2021.2 và Verilator 5.020, với 12173 lượt kiểm tra mỗi trình mô phỏng.
+Giá trị kỳ vọng do hai mô hình Python tính. Mô hình GEMM tham chiếu tính kết quả C, còn mô hình chu kỳ của array tính thời điểm của từng lần đọc, từng row segment và \sig{o_pe_done}. Testbench so mọi lệnh đọc, \sig{o_busy}, \sig{o_pe_done} và từng row segment với kỳ vọng ở đúng chu kỳ. Một SVA checker kiểm tra thêm các quy tắc giao diện. Bộ kiểm thử gồm 11 directed test và 3 testcase ngẫu nhiên. Các testcase phủ M, N không là bội của 8, K từ 4 tới 32 và giá trị biên \sig{INT8}. Chúng cũng phủ các lượt tính liền nhau, lệnh bắt đầu đến khi khối đang bận, soft clear và reset giữa lượt tính. Sau khi thêm tầng đầu vào, cả 14 testcase đạt PASS trên Questa Sim 2021.2 và Verilator 5.020, với 12173 lượt kiểm tra mỗi trình mô phỏng.

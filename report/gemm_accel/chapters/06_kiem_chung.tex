@@ -4,7 +4,7 @@
 \section{Phương pháp và môi trường mô phỏng}
 \label{sec:moi_truong}
 
-Việc kiểm chứng chia làm hai cấp. Cấp unit kiểm từng khối của chương~\ref{ch:thiet_ke} với testbench riêng, ở đó các khối lân cận được thay bằng mô hình hành xử (Bus Functional Model - BFM). Cấp top giữ nguyên toàn bộ RTL của \sig{gemm_accel_top}; ngoài DUT chỉ có firmware điều khiển qua AXI4-Lite và DRAM mô phỏng sau cổng AXI4. Cấp unit kiểm số học và lịch chu kỳ của từng khối, còn cấp top kiểm phần mà không testbench unit nào kiểm được: nối dây giữa các khối, dữ liệu đi trọn vòng DRAM, quyền dùng bank giữa ba pha và giao diện firmware.
+Việc kiểm chứng chia làm hai cấp. Cấp unit kiểm từng khối của chương~\ref{ch:thiet_ke} với testbench riêng, ở đó các khối lân cận được thay bằng mô hình chức năng bus (Bus Functional Model - BFM). Cấp top giữ nguyên toàn bộ RTL của \sig{gemm_accel_top}; ngoài DUT chỉ có firmware điều khiển qua AXI4-Lite và DRAM mô phỏng sau cổng AXI4. Cấp unit kiểm số học và lịch chu kỳ của từng khối, còn cấp top kiểm phần mà không testbench unit nào kiểm được: nối dây giữa các khối, dữ liệu đi trọn vòng DRAM, quyền dùng bank giữa ba pha và giao diện firmware.
 
 \begin{table}[H]
 \centering
@@ -24,7 +24,7 @@ GNU Make & Một giao diện lệnh chung cho mô phỏng, regression, lint và 
 \end{footnotesize}
 \end{table}
 
-Testbench unit của mỗi khối có cùng cách tổ chức, Hình~\ref{fig:tb_arch}. Harness của testbench khởi tạo DUT, driver, các BFM, scoreboard và SVA checker. Testcase không nằm trong harness. Testcase có hướng là một chuỗi lệnh gọi API của driver. Testcase dữ liệu là chuỗi kích thích do generator Python sinh, được một testcase chung đọc và phát lại. Nhờ vậy một harness chạy được mọi testcase của khối mà không phải biên dịch lại phần kiểm tra.
+Testbench unit của mỗi khối có cùng cách tổ chức, Hình~\ref{fig:tb_arch}. Harness của testbench khởi tạo DUT, driver, các BFM, scoreboard và SVA checker. Testcase không nằm trong harness. Directed test là một chuỗi lệnh gọi API của driver. Testcase dữ liệu là chuỗi kích thích do generator Python sinh, được một testcase chung đọc và phát lại. Nhờ vậy một harness chạy được mọi testcase của khối mà không phải biên dịch lại phần kiểm tra.
 
 \begin{figure}[H]
 \centering
@@ -54,7 +54,7 @@ Testbench unit của mỗi khối có cùng cách tổ chức, Hình~\ref{fig:tb
 \label{fig:tb_arch}
 \end{figure}
 
-Một lượt mô phỏng đạt khi log có dòng \sig{TEST PASSED} và không có lỗi assertion, quá hạn hay \sig{TEST FAILED}. Mỗi lượt chọn simulator (Questa Sim hoặc Verilator), testbench, testcase và seed; tham số của harness như \sig{MAX_BURST_BEATS} có thể ghi đè khi chạy. Chế độ hồi quy chạy cả một danh sách testcase với nhiều seed, lưu log từng lượt và bảng PASS/FAIL. Có hai loại seed tách biệt. Seed dữ liệu cố định trong tên testcase, ví dụ \sig{random_s101}, nên dữ liệu và kỳ vọng không đổi giữa các lần chạy. Seed mô phỏng truyền qua \sig{SEED} và chỉ đổi khoảng chờ do BFM chèn vào các kênh handshake.
+Một lượt mô phỏng đạt khi log có dòng \sig{TEST PASSED} và không có lỗi assertion, timeout hay \sig{TEST FAILED}. Mỗi lượt chọn simulator (Questa Sim hoặc Verilator), testbench, testcase và seed; tham số của harness như \sig{MAX_BURST_BEATS} có thể ghi đè khi chạy. Chế độ regression chạy cả một danh sách testcase với nhiều seed, lưu log từng lượt và bảng PASS/FAIL. Có hai loại seed tách biệt. Seed dữ liệu cố định trong tên testcase, ví dụ \sig{random_s101}, nên dữ liệu và kỳ vọng không đổi giữa các lần chạy. Seed mô phỏng truyền qua \sig{SEED} và chỉ đổi các chu kỳ stall do BFM chèn vào các kênh handshake.
 
 \section{Golden model Python}
 \label{sec:golden}
@@ -63,7 +63,7 @@ Mọi giá trị kỳ vọng đều do mô hình Python tính, không testcase n
 
 \begin{itemize}
   \item Nhân ma trận: tính $C = A \cdot B$ với $A$, $B$ kiểu \sig{INT8} và tổng tích lũy \sig{INT32} có wrap, đúng như PE.
-  \item Requantization theo phương trình~\eqref{eq:requant}: nhân M0, cộng hằng làm tròn $2^{30+sh}$, dịch phải $31+sh$, ReLU tùy chọn, kẹp về $[-128, 127]$.
+  \item Requantization theo phương trình~\eqref{eq:requant}: nhân M0, cộng hằng làm tròn $2^{30+sh}$, dịch phải $31+sh$, ReLU tùy chọn, clamp về $[-128, 127]$.
   \item Hậu xử lý: cộng BIAS có wrap rồi requantization cả ma trận.
   \item Đổi hệ số: đổi hệ số thực $0 < m < 1$ thành cặp (M0, shift). Phần này chỉ dùng để sinh tham số hợp lý cho testcase.
 \end{itemize}
@@ -86,20 +86,20 @@ Mô hình DMA Engine & Danh sách burst AXI (cắt theo biên 4~KiB và \sig{MAX
 Mô hình SPM & Dữ liệu ra mỗi cổng ở chu kỳ $t+1$, ánh xạ sub-bank, ca DMA chọn trùng sub-bank \\
 Mô hình Systolic Array & Chu kỳ của từng lệnh đọc A/B, từng row segment, \sig{o_pe_done} \\
 Mô hình VPU & Từng lệnh đọc BIAS và ghi C qua bốn tầng pipeline, column mask \\
-Mô hình lập lịch (Main FSM và top) & Thứ tự pha và lệnh DMA của chuỗi descriptor, kiểm tra descriptor hợp lệ, ảnh DRAM sau chuỗi \\
+Mô hình lập lịch (Main FSM và top) & Thứ tự pha và lệnh DMA của chuỗi descriptor, kiểm tra descriptor hợp lệ, nội dung DRAM sau chuỗi \\
 \bottomrule
 \end{tabular}
 \end{footnotesize}
 \end{table}
 
-Ở cấp top, mô hình lập lịch chạy chuỗi descriptor theo thứ tự tuần tự, đọc A, B, BIAS từ ảnh DRAM, gọi golden model rồi ghi C ngược vào ảnh DRAM. Generator của mô hình tạo chuỗi ngẫu nhiên có stride, REUSE\_B, WAIT\_PREV, phụ thuộc A lấy từ C của job trước, POST\_EN và RELU\_EN. Ảnh DRAM kỳ vọng là kết quả chạy tuần tự, còn RTL chạy ba engine chồng nhau. Hai ảnh khớp từng byte thì việc chồng pha không làm đổi kết quả.
+Ở cấp top, mô hình lập lịch chạy chuỗi descriptor theo thứ tự tuần tự, đọc A, B, BIAS từ nội dung DRAM, gọi golden model rồi ghi C ngược vào nội dung DRAM. Generator của mô hình tạo chuỗi ngẫu nhiên có stride, REUSE\_B, WAIT\_PREV, phụ thuộc A lấy từ C của job trước, POST\_EN và RELU\_EN. Nội dung DRAM kỳ vọng là kết quả chạy tuần tự, còn RTL chạy ba engine chồng nhau. Hai bản nội dung khớp từng byte thì việc chồng pha không làm đổi kết quả.
 
 Script sinh testcase không ghi đè dữ liệu của testcase đã có, nên dữ liệu dùng cho các kết quả trong báo cáo không bị đổi ngầm.
 
 \section{Kế hoạch kiểm chứng và bộ testcase}
 \label{sec:vplan}
 
-Mỗi khối có một kế hoạch kiểm chứng liệt kê các mục cần kiểm lấy từ đặc tả của khối, rồi gán mỗi mục cho testcase, assertion hoặc cả hai. Bảng~\ref{tab:tc_tong} đếm testcase theo khối. Testcase có hướng nhắm vào một trường hợp cụ thể, ví dụ burst cắt ngang biên 4~KiB hay soft reset đúng lúc DMA còn burst chưa xong. Testcase ngẫu nhiên phủ các tổ hợp mà testcase có hướng khó liệt kê hết.
+Mỗi khối có một kế hoạch kiểm chứng liệt kê các mục cần kiểm lấy từ đặc tả của khối, rồi gán mỗi mục cho testcase, assertion hoặc cả hai. Bảng~\ref{tab:tc_tong} đếm testcase theo khối. Directed test nhắm vào một trường hợp cụ thể, ví dụ burst cắt ngang biên 4~KiB hay soft reset đúng lúc DMA còn burst chưa xong. Testcase ngẫu nhiên phủ các tổ hợp mà directed test khó liệt kê hết.
 
 \begin{table}[H]
 \centering
@@ -191,11 +191,11 @@ Loại thứ hai là SVA checker trong testbench unit. Checker nhìn DUT từ b�
 
 \subsection{Testbench cấp top}
 
-Testbench top giữ nguyên toàn bộ RTL; không khối nào bị thay bằng mô hình. Firmware là một master AXI4-Lite chạy đúng trình tự của mục~\ref{sec:luong_job}: ghi \sig{DESC_PTR}, ghi START, đọc \sig{STATUS} tới khi DONE hoặc ERROR, rồi đọc \sig{DESC_DONE_CNT}, \sig{ERR_DESC_ADDR} và bốn bộ đếm PERF. DRAM mô phỏng là slave AXI4 nhận một burst mỗi chiều. Descriptor nằm trong chính ảnh DRAM này, nên DUT tự nạp chuỗi descriptor bằng DMA của nó như trên SoC thật.
+Testbench top giữ nguyên toàn bộ RTL; không khối nào bị thay bằng mô hình. Firmware là một master AXI4-Lite chạy đúng trình tự của mục~\ref{sec:luong_job}: ghi \sig{DESC_PTR}, ghi START, đọc \sig{STATUS} tới khi DONE hoặc ERROR, rồi đọc \sig{DESC_DONE_CNT}, \sig{ERR_DESC_ADDR} và bốn bộ đếm PERF. DRAM mô phỏng là slave AXI4 nhận một burst mỗi chiều. Descriptor nằm trong chính bộ nhớ DRAM này, nên DUT tự nạp chuỗi descriptor bằng DMA của nó như trên SoC thật.
 
-DRAM mô phỏng lưu thưa theo byte: chỉ byte nào testcase nạp vào hoặc DUT ghi ra mới tồn tại. Một lần ghi ra ngoài vùng C vì thế lộ ra ở phép so cuối bài. Slave chèn chờ ở các kênh AR, R, AW và W theo seed mô phỏng; tham số \sig{STALL_LVL} từ 0 tới 3 đặt xác suất chờ. Mỗi burst đều bị kiểm: kiểu INCR, 4 byte mỗi beat, không quá \sig{MAX_BURST_BEATS} beat, nằm gọn trong một trang 4~KiB, \sig{WLAST} đúng beat cuối. Lỗi AXI được chèn theo địa chỉ: burst nào chạm địa chỉ testcase chỉ định thì nhận SLVERR.
+DRAM mô phỏng lưu dạng thưa (sparse) theo byte: chỉ byte nào testcase nạp vào hoặc DUT ghi ra mới tồn tại. Một lần ghi ra ngoài vùng C vì thế lộ ra ở phép so cuối bài. Slave chèn chu kỳ stall ở các kênh AR, R, AW và W theo seed mô phỏng; tham số \sig{STALL_LVL} từ 0 tới 3 đặt xác suất stall. Mỗi burst đều bị kiểm: kiểu INCR, 4 byte mỗi beat, không quá \sig{MAX_BURST_BEATS} beat, nằm gọn trong một trang 4~KiB, \sig{WLAST} đúng beat cuối. Lỗi AXI được chèn theo địa chỉ: burst nào chạm địa chỉ testcase chỉ định thì nhận SLVERR.
 
-Mỗi testcase top là dữ liệu thuần, gồm ảnh DRAM trước START, ảnh DRAM kỳ vọng và danh sách job cùng \sig{STATUS}, \sig{DESC_DONE_CNT}, \sig{ERR_DESC_ADDR} kỳ vọng. Cuối bài, testbench so từng byte ảnh DRAM của DUT với ảnh kỳ vọng. Sai số học, chọn nhầm bank, sai địa chỉ hàng, sai định dạng C hay ghi lạc vùng đều làm phép so này thất bại. Testbench còn kiểm \sig{PERF_TOTAL} bằng đúng số chu kỳ từ cạnh START tới cạnh DONE hoặc ERROR đếm trực tiếp trong DUT.
+Mỗi testcase top là dữ liệu thuần, gồm nội dung DRAM trước START, nội dung DRAM kỳ vọng và danh sách job cùng \sig{STATUS}, \sig{DESC_DONE_CNT}, \sig{ERR_DESC_ADDR} kỳ vọng. Cuối bài, testbench so từng byte nội dung DRAM của DUT với bản kỳ vọng. Sai số học, chọn nhầm bank, sai địa chỉ hàng, sai định dạng C hay ghi lạc vùng đều làm phép so này thất bại. Testbench còn kiểm \sig{PERF_TOTAL} bằng đúng số chu kỳ từ cạnh START tới cạnh DONE hoặc ERROR đếm trực tiếp trong DUT.
 
 \subsection{Bộ testcase}
 
@@ -214,7 +214,7 @@ Mỗi testcase top là dữ liệu thuần, gồm ảnh DRAM trước START, ả
 \endhead
 \bottomrule
 \endfoot
-\sig{TC_TOP_001} & Single job, \sig{INT32} output & Một job $8 \times 8 \times 8$, không hậu xử lý, C ra \sig{INT32} & Ảnh DRAM khớp, \sig{DESC_DONE_CNT} $= 1$, \sig{PERF_TOTAL} bằng số chu kỳ BUSY \\
+\sig{TC_TOP_001} & Single job, \sig{INT32} output & Một job $8 \times 8 \times 8$, không hậu xử lý, C ra \sig{INT32} & Nội dung DRAM khớp, \sig{DESC_DONE_CNT} $= 1$, \sig{PERF_TOTAL} bằng số chu kỳ BUSY \\
 \sig{TC_TOP_002} & Full post-processing & Một job $32 \times 32 \times 32$ đủ hậu xử lý: BIAS, M0, dịch 5, ReLU, C ra \sig{INT8} & Đúng 1024 byte C, không byte nào ngoài vùng C bị ghi \\
 \sig{TC_TOP_003} & Shape \& format change & Chuỗi bốn job đổi hình dạng (\(1{\times}4{\times}4\), \(32{\times}32{\times}32\), \(7{\times}12{\times}20\), \(31{\times}8{\times}4\)) và đổi định dạng C xen kẽ & Bốn job ghi đúng thứ tự, ping-pong không trộn dữ liệu giữa job \\
 \sig{TC_TOP_004} & B reuse & Bốn job dùng lại cùng tile B (REUSE\_B), chỉ đổi M & B chỉ được nạp một lần (đếm beat đọc), kết quả vẫn khớp \\
@@ -224,9 +224,9 @@ Mỗi testcase top là dữ liệu thuần, gồm ảnh DRAM trước START, ả
 \sig{TC_TOP_008} & Read errors & SLVERR khi đọc A của job 1; SLVERR khi nạp descriptor job 2 & Mã 2 và mã 4, job trước đó đã ghi đủ kết quả \\
 \sig{TC_TOP_009} & Write error & SLVERR trên kênh B khi ghi C của job 1 & Mã 3, hai job sau không chạy \\
 \sig{TC_TOP_010} & Soft reset & Soft reset giữa chuỗi bốn job $32^3$, một lần sâu trong chuỗi, một lần ngay sau START & BUSY về 0, PERF về 0, giữ \sig{DESC_PTR}, lần chạy lại cho DRAM đúng \\
-\sig{TC_TOP_011} & Repeated start & Cùng một chuỗi khởi động ba lần & Ba lần cùng \sig{DESC_DONE_CNT} và cùng ảnh DRAM, PERF xóa ở mỗi tác vụ \\
+\sig{TC_TOP_011} & Repeated start & Cùng một chuỗi khởi động ba lần & Ba lần cùng \sig{DESC_DONE_CNT} và cùng nội dung DRAM, PERF xóa ở mỗi tác vụ \\
 \sig{TC_TOP_012} & M, N, K bounds & Biên kích thước M, N, K trong một chuỗi năm job & Tile cuối thiếu hàng vẫn đúng, không ghi quá vùng C \\
-\sig{random_s101},\newline \sig{s202}, \sig{s303} & Constrained random & Mỗi bộ 7 chuỗi dài 1 \ldots 7 job do generator tạo & Ảnh DRAM khớp mô hình tuần tự, \sig{STATUS} và \sig{DESC_DONE_CNT} đúng \\
+\sig{random_s101},\newline \sig{s202}, \sig{s303} & Constrained random & Mỗi bộ 7 chuỗi dài 1 \ldots 7 job do generator tạo & Nội dung DRAM khớp mô hình tuần tự, \sig{STATUS} và \sig{DESC_DONE_CNT} đúng \\
 \sig{fault_s404}, \sig{s505} & Random AXI faults & Mỗi bộ 7 chuỗi, mỗi chuỗi một lỗi AXI ở job và kênh ngẫu nhiên & Đúng mã lỗi 2, 3 hoặc 4 và địa chỉ descriptor lỗi, job trước vẫn ghi đủ \\
 Burst sweep & Burst configuration sweep & \sig{TC_TOP_002}, \sig{003}, \sig{random_s202}, \sig{fault_s505} với \sig{MAX_BURST_BEATS} $= 1, 4, 64, 256$ và \sig{STALL_LVL} $= 0, 3$ & Kết quả không đổi theo cấu hình, chỉ số chu kỳ đổi \\
 \end{longtable}
@@ -255,7 +255,7 @@ Verilator 5.020 & \sig{top/pat}, \sig{top/random} & 3, 4, 5 & 51/51 \\
 \end{footnotesize}
 \end{table}
 
-Với cùng seed, Questa Sim và Verilator cho cùng số chu kỳ: 82 dòng \sig{[PERF]} của 28 lượt seed 1 trên hai simulator trùng nhau. Ví dụ \sig{TC_TOP_002} seed 1 trên cả hai simulator đều cho \sig{PERF_TOTAL} $= 2328$, LOAD $= 1165$, COMPUTE $= 536$, STORE $= 583$, 35 burst đọc với 560 beat và 16 burst ghi với 256 beat. Số chu kỳ chỉ phụ thuộc RTL và khoảng chờ của DRAM mô phỏng, không phụ thuộc simulator.
+Với cùng seed, Questa Sim và Verilator cho cùng số chu kỳ: 82 dòng \sig{[PERF]} của 28 lượt seed 1 trên hai simulator trùng nhau. Ví dụ \sig{TC_TOP_002} seed 1 trên cả hai simulator đều cho \sig{PERF_TOTAL} $= 2328$, LOAD $= 1165$, COMPUTE $= 536$, STORE $= 583$, 35 burst đọc với 560 beat và 16 burst ghi với 256 beat. Số chu kỳ chỉ phụ thuộc RTL và các chu kỳ stall của DRAM mô phỏng, không phụ thuộc simulator.
 
 \subsection{Phân tích waveform}
 
@@ -304,7 +304,7 @@ Tỉ lệ sử dụng PE & \% & 100 & 37,0 & 22,0 \\
 \end{footnotesize}
 \end{table}
 
-COMPUTE chỉ chênh công thức một chu kỳ. Với DRAM không chờ, LOAD và STORE chỉ hơn cận dưới 9 và 7 chu kỳ, là phần phát lệnh và chờ beat đầu của từng burst. Phần còn lại của \sig{PERF_TOTAL}, 31 chu kỳ, gồm thời gian nạp 16 word descriptor và chuyển giữa các pha. Ba pha của một job chạy nối tiếp nhau nên tỉ lệ sử dụng PE bị chặn bởi $535 / 1335 \approx 40\,\%$ ngay cả khi DRAM lý tưởng.
+COMPUTE chỉ chênh công thức một chu kỳ. Với DRAM không stall, LOAD và STORE chỉ hơn cận dưới 9 và 7 chu kỳ, là phần phát lệnh và chờ beat đầu của từng burst. Phần còn lại của \sig{PERF_TOTAL}, 31 chu kỳ, gồm thời gian nạp 16 word descriptor và chuyển giữa các pha. Ba pha của một job chạy nối tiếp nhau nên tỉ lệ sử dụng PE bị chặn bởi $535 / 1335 \approx 40\,\%$ ngay cả khi DRAM lý tưởng.
 
 \subsection{Chồng pha trong chuỗi job}
 
@@ -326,8 +326,8 @@ Configuration & Total & LOAD & COMPUTE & STORE & MAC/cycle & Tỉ lệ sử dụ
 16 beat (mặc định) & 2970 & 1506 & 671 & 1176 & 11,9 & 18,6 \\
 64 beat & 2841 & 1430 & 671 & 1083 & 12,5 & 19,5 \\
 256 beat & 2809 & 1419 & 671 & 1073 & 12,6 & 19,7 \\
-16 beat, DRAM không chờ & 1879 & 762 & 671 & 681 & 18,9 & 29,5 \\
-16 beat, DRAM chờ nhiều & 5286 & 2880 & 671 & 2242 & 6,7 & 10,5 \\
+16 beat, DRAM không stall & 1879 & 762 & 671 & 681 & 18,9 & 29,5 \\
+16 beat, DRAM stall nhiều & 5286 & 2880 & 671 & 2242 & 6,7 & 10,5 \\
 \bottomrule
 \end{tabular}
 \end{footnotesize}
@@ -335,15 +335,15 @@ Configuration & Total & LOAD & COMPUTE & STORE & MAC/cycle & Tỉ lệ sử dụ
 
 COMPUTE không đổi theo cấu hình DRAM, đúng như thiết kế: Systolic Array chỉ đọc SPM. Tăng \sig{MAX_BURST_BEATS} từ 1 lên 4 giảm 41\,\% số chu kỳ, từ 4 lên 16 giảm thêm 18\,\%, từ 16 lên 64 chỉ còn 4,3\,\% và từ 64 lên 256 là 1,1\,\%. Giá trị mặc định 16 beat nằm ở điểm đường cong bắt đầu phẳng.
 
-Độ trễ DRAM có ảnh hưởng lớn hơn độ dài burst. Trên cùng một bài, đổi mức chờ của DRAM mô phỏng làm \sig{PERF_TOTAL} thay đổi gần ba lần, từ 1879 tới 5286 chu kỳ. Trên toàn bộ các bài top, COMPUTE chiếm trung vị 21\,\% \sig{PERF_TOTAL}, còn LOAD chiếm 48\,\%. Thiết kế hiện tại bị giới hạn bởi băng thông DRAM, không bởi Systolic Array.
+Độ trễ DRAM có ảnh hưởng lớn hơn độ dài burst. Trên cùng một bài, đổi mức stall của DRAM mô phỏng làm \sig{PERF_TOTAL} thay đổi gần ba lần, từ 1879 tới 5286 chu kỳ. Trên toàn bộ các bài top, COMPUTE chiếm trung vị 21\,\% \sig{PERF_TOTAL}, còn LOAD chiếm 48\,\%. Thiết kế hiện tại bị giới hạn bởi băng thông DRAM, không bởi Systolic Array.
 
-DRAM mô phỏng không có độ trễ thật của DDR hay AXI interconnect và không nhận nhiều giao dịch chồng nhau. Các số chu kỳ trên chỉ dùng để so sánh giữa các cấu hình RTL, không phải dự báo thông lượng trên SoC thật.
+DRAM mô phỏng không có độ trễ thật của DDR hay AXI interconnect và không nhận nhiều giao dịch outstanding. Các số chu kỳ trên chỉ dùng để so sánh giữa các cấu hình RTL, không phải dự báo thông lượng trên SoC thật.
 
 \section{Kết luận chương 6}
 \label{sec:kl_ch6}
 
-Ở cấp unit, 79 testcase có hướng và 20 testcase ngẫu nhiên phủ sáu khối và bộ đồng bộ reset; mọi lượt đều đạt và khớp mô hình chu kỳ ở từng chu kỳ. Ở cấp top, 28 cấu hình testcase đạt trên Questa Sim và 107 lượt đạt trên Verilator. Ảnh DRAM khớp từng byte với mô hình tuần tự, kể cả khi có lỗi AXI và soft reset. Không assertion nào trong 60 assertion RTL bị vi phạm.
+Ở cấp unit, 79 directed test và 20 testcase ngẫu nhiên phủ sáu khối và bộ đồng bộ reset; mọi lượt đều đạt và khớp mô hình chu kỳ ở từng chu kỳ. Ở cấp top, 28 cấu hình testcase đạt trên Questa Sim và 107 lượt đạt trên Verilator. Nội dung DRAM khớp từng byte với mô hình tuần tự, kể cả khi có lỗi AXI và soft reset. Không assertion nào trong 60 assertion RTL bị vi phạm.
 
-Mảng $8 \times 8$ đạt 95,7\,\% đỉnh khi chỉ tính COMPUTE, nhưng cả job chỉ đạt 22 tới 37\,\% vì LOAD và STORE chiếm phần lớn thời gian. Chuỗi bốn job nhờ chồng pha nhanh hơn chạy rời 1,60 lần. Hướng cải thiện rõ nhất vì vậy nằm ở băng thông DRAM: cho DMA phát nhiều giao dịch chồng nhau, hoặc dùng lại A và B giữa các tile để giảm lượng đọc.
+Mảng $8 \times 8$ đạt 95,7\,\% thông lượng đỉnh khi chỉ tính COMPUTE, nhưng cả job chỉ đạt 22 tới 37\,\% vì LOAD và STORE chiếm phần lớn thời gian. Chuỗi bốn job nhờ chồng pha nhanh hơn chạy rời 1,60 lần. Hướng cải thiện rõ nhất vì vậy nằm ở băng thông DRAM: cho DMA phát nhiều giao dịch outstanding cùng lúc, hoặc dùng lại A và B giữa các tile để giảm lượng đọc.
 
 Chưa kiểm được độ trễ thật của DRAM và interconnect trên SoC, cũng như phần mềm chạy trên Rocket. Hai việc này cần nền tảng FPGA và để lại cho giai đoạn sau.

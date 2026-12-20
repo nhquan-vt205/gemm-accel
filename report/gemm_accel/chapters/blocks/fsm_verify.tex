@@ -5,10 +5,10 @@ AXI4-Lite của Register File RTL. Từ nội dung descriptor, mô hình tham ch
 tính trước các tham số lệnh DMA và cấu hình PE để đối chiếu với giá trị do
 FSM tạo ra. Các assertion kiểm tra mã hóa one-hot,
 cấp quyền, sử dụng bank, độ rộng xung và việc xóa các trạng thái trung gian sau lỗi. Khi
-dùng DMA RTL, slave AXI tạo khoảng chờ ở kênh AR và W. Bộ kiểm tra đối chiếu
+dùng DMA RTL, slave AXI tạo chu kỳ stall ở kênh AR và W. Bộ kiểm tra đối chiếu
 địa chỉ từng word, số word đã truyền và giới hạn 4\,KiB của mỗi burst.
 
-Bảng~\ref{tab:fsm_tc} liệt kê 15 testcase có hướng và ba bộ chuỗi ngẫu
+Bảng~\ref{tab:fsm_tc} liệt kê 15 directed test và ba bộ chuỗi ngẫu
 nhiên. Các testcase \sig{TC_FSM_009}, \sig{TC_FSM_011}, \sig{TC_FSM_012} và
 \sig{TC_FSM_015} cần điều khiển chính xác phản hồi DMA tại một cạnh clock
 để tái hiện trường hợp đặc biệt, nên chỉ chạy với mô hình DMA. 11 testcase
@@ -35,7 +35,7 @@ tra vẫn đang chạy.
 \sig{TC_FSM_002} & Stride \& B reuse & Bốn descriptor có stride khác 0, dùng lại B, hậu xử lý, ReLU và \sig{QSHIFT = 31}. & Không nạp lại B, BIAS đổi bank theo hậu xử lý, bỏ qua \sig{NEXT_PTR} ở job cuối. \\
 \sig{TC_FSM_003} & Job dependency & A của job 1 là đầu ra INT8 của job 0. & FETCH của job 1 chạy trước, LOAD chờ STORE của job 0 hoàn tất. \\
 \sig{TC_FSM_004} & \sig{DESC_PTR} alignment & Lần lượt đặt từng bit thấp của \sig{DESC_PTR}, sau đó dùng con trỏ đúng. & Không phát lệnh DMA, mã 1 sau hai chu kỳ, địa chỉ lỗi bằng con trỏ. \\
-\sig{TC_FSM_005} & Descriptor validation & 33 descriptor sai kích thước, căn địa chỉ, stride, cờ, trường dự trữ hoặc phụ thuộc B. & Mã 1, đúng địa chỉ lỗi và số job đã ghi, kể cả khi lỗi nằm ở job thứ hai. \\
+\sig{TC_FSM_005} & Descriptor validation & 33 descriptor sai kích thước, căn chỉnh địa chỉ, stride, cờ, trường reserved hoặc phụ thuộc B. & Mã 1, đúng địa chỉ lỗi và số job đã ghi, kể cả khi lỗi nằm ở job thứ hai. \\
 \sig{TC_FSM_006} & Read errors & Lỗi ở LOAD\_A, LOAD\_B, LOAD\_BIAS và FETCH của job 2. & Lỗi nạp trả mã 2, lỗi FETCH trả mã 4, hai job trước ghi xong. \\
 \sig{TC_FSM_007} & Write error & Lỗi ở lần STORE đầu tiên, sau đó chạy chuỗi mới. & Mã 3, bỏ job còn trong \sig{slot} và \sig{C_HAND}, không ghi tới địa chỉ cũ. \\
 \sig{TC_FSM_008} & Error priority & FETCH của job 2 lỗi trước khi kênh ghi báo lỗi STORE của job 0. & Giữ mã 3 của job 0, \sig{DESC_DONE_CNT} bằng 0. \\
@@ -59,7 +59,7 @@ tra vẫn đang chạy.
 \toprule
 Configuration & Data sets & Seed & Pass / Total \\
 \midrule
-Mô hình DMA, testcase có hướng & 15 & 1 tới 5 & 75/75 \\
+Mô hình DMA, directed test & 15 & 1 tới 5 & 75/75 \\
 Mô hình DMA, chuỗi ngẫu nhiên & 3 & 1 tới 3 & 9/9 \\
 DMA RTL, slave AXI mô phỏng (11 testcase và 3 bộ ngẫu nhiên) & 14 & 1 tới 3 & 42/42 \\
 \bottomrule
@@ -82,12 +82,12 @@ Systolic Array trong phép thử là mô hình, nên kết quả không xác nh�
 Với mỗi cấu hình DMA, testbench chạy riêng từng descriptor như một tác vụ
 một job. FSM chấp nhận đủ 4\,096 descriptor hợp lệ, ứng với mọi tổ hợp kích
 thước và định dạng đầu ra. FSM từ chối cả 926 descriptor không hợp lệ, gồm
-720 descriptor sai kích thước và 206 descriptor có một bit dự trữ bằng 1.
+720 descriptor sai kích thước và 206 descriptor có một bit reserved bằng 1.
 Ngoài ra, testbench chạy 1\,200 chuỗi có chèn lỗi DMA ngẫu nhiên cho mỗi cấu
 hình, mỗi mã lỗi 300 chuỗi. FSM trả đúng địa chỉ descriptor lỗi và số job
 đã ghi thành công theo kết quả kỳ vọng.
 
-\paragraph{Kiểm thử đột biến.}
+\paragraph{Mutation testing.}
 
 Sáu biến thể RTL được tạo bằng cách sửa logic ở các điểm sau: bỏ điều kiện
 chờ \sig{WAIT_PREV}, chọn sai bank B, cấp COMPUTE khi lỗi ghi vừa đến, giữ

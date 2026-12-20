@@ -60,7 +60,7 @@ giao job giữa hai pha, Main FSM chỉ chuyển cấu hình và chỉ số bank
 
 Mỗi lần FETCH, kênh đọc trả 16 word 32 bit. Bộ điều khiển đọc lưu các word
 0 đến 10 theo \sig{i_desc_idx}, bỏ qua TAG ở word 11 và ghi nhận trường hợp
-có bit khác 0 trong các word dự trữ 12 đến 15. Bước kiểm tra descriptor
+có bit khác 0 trong các word reserved 12 đến 15. Bước kiểm tra descriptor
 (\sig{R_CHECK}) diễn ra ở chu kỳ sau khi nhận \sig{i_rd_done}. Vì vậy, word
 cuối vẫn được kiểm tra khi nó đến cùng cạnh với xung hoàn tất. Nếu FETCH
 lỗi, bộ điều khiển đọc dừng và bỏ dữ liệu vừa nhận.
@@ -78,7 +78,7 @@ Kích thước & $1\leq M\leq32$. $N,K$ là bội của 4 thuộc $[4,32]$. Ki�
 Địa chỉ & Địa chỉ A và C phải chia hết cho 4. B phải chia hết cho 4 khi nạp mới, BIAS khi bật hậu xử lý. Nếu chưa phải job cuối, \sig{NEXT_PTR} phải chia hết cho 64.\\
 Stride & 0 dùng độ dài hàng. Giá trị khác 0 phải chia hết cho 4 và đủ chứa một hàng, kể cả stride B khi dùng lại B.\\
 Cờ & ReLU yêu cầu hậu xử lý. Dùng lại B yêu cầu có job trước với cùng $K,N$.\\
-Dự trữ & Các bit dự trữ trong DIM, stride C, cờ, lượng dịch và word 12 đến 15 phải bằng 0.\\
+Reserved & Các bit reserved trong DIM, stride C, cờ, lượng dịch và word 12 đến 15 phải bằng 0.\\
 \bottomrule
 \end{tabular}
 \end{footnotesize}
@@ -236,9 +236,9 @@ khi đang ở \sig{T_IDLE}, bộ điều khiển chuyển thẳng đến \sig{T_
   \node[st] (drain) at (8,-2.2) {\sig{T_SOFT}};
   \draw[dat] ([yshift=2mm]idle.east) -- node[cond,above]{START} ([yshift=2mm]run.west);
   \draw[dat] ([yshift=-2mm]run.west) -- node[cond,below]{DONE hoặc ERROR} ([yshift=-2mm]idle.east);
-  \draw[dat] (run.south) -- node[cond,left]{Reset mềm} (drain.north);
+  \draw[dat] (run.south) -- node[cond,left]{Soft reset} (drain.north);
   \draw[dat] (drain.west) -- node[cond,below]{Hai kênh DMA rỗi} (clr.east);
-  \draw[dat] ([xshift=5mm]idle.south) -- node[cond,right]{Reset mềm} ([xshift=5mm]clr.north);
+  \draw[dat] ([xshift=5mm]idle.south) -- node[cond,right]{Soft reset} ([xshift=5mm]clr.north);
   \draw[dat] ([xshift=-5mm]clr.north) -- node[cond,left]{Sau 1\\chu kỳ} ([xshift=-5mm]idle.south);
 \end{tikzpicture}
 \caption{Các chuyển trạng thái của bộ điều khiển tác vụ}

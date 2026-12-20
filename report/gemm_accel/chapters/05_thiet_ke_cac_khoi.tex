@@ -35,15 +35,15 @@ Các cổng điều khiển của bốn khối dữ liệu trong Hình~\ref{fig:
 \sig{gemm_main_fsm} & \sig{u_main_fsm} & Kiểm tra descriptor; lập lịch ba engine Đọc, Tính, Ghi; chọn bank; báo DONE và ERROR; điều phối soft reset \\
 \sig{gemm_dma_engine} & \sig{u_dma} & AXI4-Full Master, hai kênh đọc và ghi độc lập \\
 \sig{gemm_local_sram} & \sig{u_sram} & Bốn buffer A, B, C, BIAS, mỗi buffer hai bank \\
-\sig{gemm_systolic_array} & \sig{u_array} & Lưới $8 \times 8$ PE output-stationary, chuỗi skew, bộ tuần tự tile, khối xả \\
-\sig{gemm_vpu} & \sig{u_vpu} & Bias, requantization, ReLU và kẹp INT8 trên đường xả; bypass khi \sig{POST_EN = 0} \\
+\sig{gemm_systolic_array} & \sig{u_array} & Lưới $8 \times 8$ PE output-stationary, chuỗi skew, tile sequencer, khối Drain \\
+\sig{gemm_vpu} & \sig{u_vpu} & Bias, requantization, ReLU và clamp về INT8 trên đường drain; bypass khi \sig{POST_EN = 0} \\
 \sig{gemm_reset_sync} & \sig{u_rst_sync} & Đồng bộ reset hai flip-flop \\
 \bottomrule
 \end{tabular}
 \endgroup
 \end{table}
 
-\sig{gemm_reset_sync} kéo \sig{rst_n_sync} xuống ngay khi \sig{rst_n} xuống, không cần clock, và chỉ nhả sau đúng hai cạnh lên của \sig{clk} kể từ khi \sig{rst_n} lên. Cả sáu khối dùng \sig{rst_n_sync}. Soft reset không đi qua đường này: Main FSM phát xung đồng bộ \sig{soft_clr} một chu kỳ tới năm khối còn lại, và mỗi khối tự xóa trạng thái điều khiển của mình ở cạnh lên cuối chu kỳ đó. Thanh ghi dữ liệu thuần như tổng tích lũy trong PE, nội dung RAM hay thanh ghi đường ống của VPU không có reset, vì mọi đường đọc dữ liệu đều đi kèm một cờ hợp lệ đã được reset.
+\sig{gemm_reset_sync} kéo \sig{rst_n_sync} xuống ngay khi \sig{rst_n} xuống, không cần clock, và chỉ nhả sau đúng hai cạnh lên của \sig{clk} kể từ khi \sig{rst_n} lên. Cả sáu khối dùng \sig{rst_n_sync}. Soft reset không đi qua đường này: Main FSM phát xung đồng bộ \sig{soft_clr} một chu kỳ tới năm khối còn lại, và mỗi khối tự xóa trạng thái điều khiển của mình ở cạnh lên cuối chu kỳ đó. Thanh ghi dữ liệu thuần như tổng tích lũy trong PE, nội dung RAM hay thanh ghi pipeline của VPU không có reset, vì mọi đường đọc dữ liệu đều đi kèm một cờ hợp lệ đã được reset.
 
 Các khối nối với nhau theo độ trễ cố định chứ không theo handshake. SPM trả dữ liệu đọc sau đúng một chu kỳ. Systolic Array đẩy ra một row segment mỗi chu kỳ mà không có đường \sig{ready}. VPU ghi C đúng 4 chu kỳ sau khi nhận. Handshake chỉ có ở hai giao diện ngoài, AXI4-Lite với CPU và AXI4-Full với DRAM, và ở cổng ghi SPM của kênh đọc DMA.
 
@@ -80,4 +80,4 @@ Các khối nối với nhau theo độ trễ cố định chứ không theo han
 \section{Kết luận chương 5}
 \label{sec:kl_ch5}
 
-Sáu khối dùng chung một nguyên tắc: chỉ có handshake ở biên AXI, còn bên trong bộ tăng tốc mọi khối chạy theo độ trễ cố định. Nhờ vậy, Systolic Array có lịch tính trước được bằng công thức, SPM chỉ cần RAM một cổng chia theo sub-bank và bank, còn VPU nằm thẳng trên đường xả mà không cần bộ đệm. Phần phức tạp dồn về Main FSM, khối duy nhất phải theo dõi bank nào đang thuộc pha nào, và về DMA, khối duy nhất phải chịu độ trễ không đoán trước của DRAM. Chương~\ref{ch:kiem_chung} kiểm tra từng khối và cả bộ tăng tốc bằng mô phỏng.
+Sáu khối dùng chung một nguyên tắc: chỉ có handshake ở biên AXI, còn bên trong bộ tăng tốc mọi khối chạy theo độ trễ cố định. Nhờ vậy, Systolic Array có lịch tính trước được bằng công thức, SPM chỉ cần RAM một cổng chia theo sub-bank và bank, còn VPU nằm thẳng trên đường drain mà không cần bộ đệm. Phần phức tạp dồn về Main FSM, khối duy nhất phải theo dõi bank nào đang thuộc pha nào, và về DMA, khối duy nhất phải chịu độ trễ không đoán trước của DRAM. Chương~\ref{ch:kiem_chung} kiểm tra từng khối và cả bộ tăng tốc bằng mô phỏng.

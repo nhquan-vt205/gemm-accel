@@ -104,7 +104,7 @@ $M$ là số thực, thường nhỏ hơn 1. Phần cứng không dùng dấu ph
 M \approx M_0 \cdot 2^{-(31 + sh)}, \qquad M_0 \in [2^{30}, 2^{31}), \quad sh \in \{0, \ldots, 31\}.
 \label{eq:m0}
 \end{equation}
-$M_0$ và $sh$ được tính một lần trên PC cho mỗi lớp. Phép nhân với $M$ khi đó chỉ còn một phép nhân số nguyên và một phép dịch phải. Cộng thêm $2^{30 + sh}$ trước khi dịch $31 + sh$ bit cho làm tròn nửa lên. Sau đó ReLU tùy chọn đưa số âm về 0 và kết quả được kẹp về $[-128, 127]$. Đây đúng là phương trình~\eqref{eq:requant} mà VPU hiện thực.
+$M_0$ và $sh$ được tính một lần trên PC cho mỗi lớp. Phép nhân với $M$ khi đó chỉ còn một phép nhân số nguyên và một phép dịch phải. Cộng thêm $2^{30 + sh}$ trước khi dịch $31 + sh$ bit cho làm tròn round half-up. Sau đó ReLU tùy chọn đưa số âm về 0 và kết quả được bão hòa (clamp) về $[-128, 127]$. Đây đúng là phương trình~\eqref{eq:requant} mà VPU hiện thực.
 
 Lấy ví dụ $s_x = 0{,}05$, $s_w = 0{,}02$, $s_y = 0{,}04$. Khi đó $M = 0{,}025 = 0{,}8 \cdot 2^{-5}$, cho $M_0 = \mathrm{round}(0{,}8 \cdot 2^{31}) = 1\,717\,986\,918$ và $sh = 5$. Với $C[0][0] = -58$ và $b_q[0] = 500$, $acc = 442$ và $q_y = \lfloor (442 \cdot M_0 + 2^{35}) / 2^{36} \rfloor = 11$, khớp với $442 \cdot 0{,}025 = 11{,}05$. Golden model ở mục~\ref{sec:golden} dùng chính ví dụ này để tự kiểm tra.
 
@@ -159,13 +159,13 @@ Di chuyển & A và B & A, tổng riêng phần & B, tổng riêng phần \\
 Tổng tích lũy & Ở trong PE suốt $K$ chu kỳ & Đi dọc theo cột, cộng dần qua từng PE & Đi dọc theo cột, cộng dần qua từng PE \\
 Độ rộng dữ liệu giữa PE & INT8 & INT32 cho tổng riêng phần & INT32 cho tổng riêng phần \\
 Chiều dài $K$ mỗi lượt & Tùy ý, không đổi kích thước mảng & Bị giới hạn bởi số hàng PE & Bị giới hạn bởi số hàng PE \\
-Chi phí đổi tile & Xả $P^2$ kết quả ra ngoài & Nạp lại $P^2$ trọng số & Nạp lại $P^2$ activation \\
+Chi phí đổi tile & Xuất (drain) $P^2$ kết quả ra ngoài & Nạp lại $P^2$ trọng số & Nạp lại $P^2$ activation \\
 \bottomrule
 \end{tabular}
 \end{footnotesize}
 \end{table}
 
-Với OS, tổng tích lũy không rời PE cho tới khi tile xong, nên dây nối giữa các PE chỉ mang INT8 và một tile tính trọn chiều $K$ trong một lượt. Cái giá là phải xả $P^2$ kết quả INT32 ra ngoài sau mỗi tile. WS hợp khi cùng một bộ trọng số được dùng cho rất nhiều activation, như ở TPU~\cite{jouppi17}; khi đó chi phí nạp trọng số được chia cho nhiều lượt tính. Trong đề tài, $K \le 32$ và mỗi job chỉ có ít tile, nên OS cho lịch đơn giản nhất: mỗi tile tốn đúng $K$ chu kỳ tính cộng một độ trễ cố định, không phụ thuộc vào việc trọng số có được dùng lại hay không.
+Với OS, tổng tích lũy không rời PE cho tới khi tile xong, nên dây nối giữa các PE chỉ mang INT8 và một tile tính trọn chiều $K$ trong một lượt. Cái giá là phải xuất (drain) $P^2$ kết quả INT32 ra ngoài sau mỗi tile. WS hợp khi cùng một bộ trọng số được dùng cho rất nhiều activation, như ở TPU~\cite{jouppi17}; khi đó chi phí nạp trọng số được chia cho nhiều lượt tính. Trong đề tài, $K \le 32$ và mỗi job chỉ có ít tile, nên OS cho lịch đơn giản nhất: mỗi tile tốn đúng $K$ chu kỳ tính cộng một độ trễ cố định, không phụ thuộc vào việc trọng số có được dùng lại hay không.
 
 \section{Giao diện AXI4 và SoC Chipyard}
 \label{sec:axi}
@@ -206,4 +206,4 @@ Chipyard là framework mã nguồn mở để dựng SoC RISC-V~\cite{amid20}, d
 \section{Kết luận chương 2}
 \label{sec:kl_ch2}
 
-Chương~\ref{ch:dac_ta} và chương~\ref{ch:thiet_ke} dùng lại ba điều từ chương này. Dataflow output-stationary quyết định cách Systolic Array đọc A, B và xả kết quả theo row segment. Phương trình requantization~\eqref{eq:requant_m} và~\eqref{eq:m0} quyết định độ rộng bộ nhân và cách làm tròn của VPU. Quy tắc handshake, burst INCR và biên 4~KiB của AXI4 quyết định cách Register File nhận giao dịch và cách DMA Engine cắt burst.
+Chương~\ref{ch:dac_ta} và chương~\ref{ch:thiet_ke} dùng lại ba điều từ chương này. Dataflow output-stationary quyết định cách Systolic Array đọc A, B và xuất (drain) kết quả theo row segment. Phương trình requantization~\eqref{eq:requant_m} và~\eqref{eq:m0} quyết định độ rộng bộ nhân và cách làm tròn của VPU. Quy tắc handshake, burst INCR và biên 4~KiB của AXI4 quyết định cách Register File nhận giao dịch và cách DMA Engine cắt burst.

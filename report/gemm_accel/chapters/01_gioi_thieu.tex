@@ -19,7 +19,7 @@ Bộ xử lý RISC-V nhỏ dùng trong hệ thống nhúng, như lõi Rocket~\ci
   \item DMA Engine: chuyển A, B, BIAS từ DRAM vào bộ nhớ nội bộ và chuyển C từ bộ nhớ nội bộ ra DRAM bằng burst AXI4.
   \item Scratchpad Memory (SPM): các buffer A, B, C hai bank ping-pong và buffer BIAS, trả dữ liệu đọc sau đúng một chu kỳ.
   \item Systolic Array: lưới $8 \times 8$ phần tử xử lý (Processing Element - PE) theo dataflow output-stationary, nhân INT8 và cộng dồn INT32.
-  \item Vector Post-Processing Unit (VPU): cộng bias, requantization, ReLU và kẹp về INT8 trên từng row segment trước khi ghi vào buffer C.
+  \item Vector Post-Processing Unit (VPU): cộng bias, requantization, ReLU và clamp về INT8 trên từng row segment trước khi ghi vào buffer C.
 \end{itemize}
 
 Nhờ SPM có hai bank, Systolic Array tính job hiện tại trên một bank trong khi DMA nạp job kế tiếp vào bank kia và ghi kết quả của job trước ra DRAM. CPU chỉ cần ghi địa chỉ descriptor đầu chuỗi và một bit START; cả chuỗi job chạy mà không cần CPU can thiệp.
@@ -30,7 +30,7 @@ Nhờ SPM có hai bank, Systolic Array tính job hiện tại trên một bank t
 Đề tài đặt bốn mục tiêu:
 
 \begin{enumerate}
-  \item Viết đặc tả hệ thống và đặc tả từng khối: giao diện, bản đồ thanh ghi, định dạng descriptor, mã lỗi và độ trễ cố định giữa các khối.
+  \item Viết đặc tả hệ thống và đặc tả từng khối: giao diện, bảng thanh ghi (register map), định dạng descriptor, mã lỗi và độ trễ cố định giữa các khối.
   \item Hiện thực RTL SystemVerilog cho sáu khối và khối top \sig{gemm_accel_top}, cùng mô hình Python cho kết quả số học và lịch chu kỳ của từng khối.
   \item Kiểm chứng bằng mô phỏng ở cấp unit và cấp top: kết quả phải khớp từng bit với golden model, kể cả khi có lỗi AXI và soft reset.
   \item Đo số chu kỳ của từng pha, tỉ lệ sử dụng PE và mức lợi khi các pha chạy chồng nhau.
@@ -65,4 +65,4 @@ Mô hình Python được viết trước RTL. Mô hình số học cho kết qu
 \section{Bố cục báo cáo}
 \label{sec:bo_cuc}
 
-Chương~\ref{ch:co_so} trình bày GEMM trong neural network, lượng tử hóa INT8, systolic array và giao thức AXI4. Chương~\ref{ch:lien_quan} so sánh các bộ tăng tốc đã công bố theo mảng tính toán, bộ nhớ nội bộ và khối hậu xử lý. Chương~\ref{ch:dac_ta} đặc tả hệ thống: thông số, giao diện, bản đồ thanh ghi, descriptor và luồng một job. Chương~\ref{ch:thiet_ke} trình bày kiến trúc tổng thể và thiết kế sáu khối. Chương~\ref{ch:kiem_chung} trình bày môi trường kiểm chứng, kết quả từng khối, kết quả cấp top và đánh giá hiệu năng theo chu kỳ. Chương~\ref{ch:ket_luan} tổng kết kết quả, hạn chế và hướng phát triển.
+Chương~\ref{ch:co_so} trình bày GEMM trong neural network, lượng tử hóa INT8, systolic array và giao thức AXI4. Chương~\ref{ch:lien_quan} so sánh các bộ tăng tốc đã công bố theo mảng tính toán, bộ nhớ nội bộ và khối hậu xử lý. Chương~\ref{ch:dac_ta} đặc tả hệ thống: thông số, giao diện, bảng thanh ghi, descriptor và luồng một job. Chương~\ref{ch:thiet_ke} trình bày kiến trúc tổng thể và thiết kế sáu khối. Chương~\ref{ch:kiem_chung} trình bày môi trường kiểm chứng, kết quả từng khối, kết quả cấp top và đánh giá hiệu năng theo chu kỳ. Chương~\ref{ch:ket_luan} tổng kết kết quả, hạn chế và hướng phát triển.

@@ -15,10 +15,10 @@ Bảng~\ref{tab:ket_qua} đối chiếu bốn mục tiêu ở mục~\ref{sec:muc
 \toprule
 Objective & Result \\
 \midrule
-Đặc tả hệ thống và từng khối & Đặc tả hệ thống với bản đồ thanh ghi, descriptor 16 word, năm mã lỗi (chương~\ref{ch:dac_ta}); đặc tả sáu khối (chương~\ref{ch:thiet_ke}) \\
+Đặc tả hệ thống và từng khối & Đặc tả hệ thống với bảng thanh ghi (register map), descriptor 16 word, năm mã lỗi (chương~\ref{ch:dac_ta}); đặc tả sáu khối (chương~\ref{ch:thiet_ke}) \\
 RTL và mô hình Python & RTL SystemVerilog cho sáu khối và \sig{gemm_accel_top}, lint sạch trên Verilator; golden model và mô hình chu kỳ cho từng khối \\
-Kiểm chứng bằng mô phỏng & 79 testcase có hướng và 20 testcase ngẫu nhiên ở cấp unit, 121/121 lượt đạt trên Questa Sim; 17 testcase và 11 cấu hình burst ở cấp top, đạt 28/28 trên Questa Sim và 107/107 lượt trên Verilator; ảnh DRAM khớp từng byte, không vi phạm assertion nào trong 60 assertion RTL \\
-Đo hiệu năng theo chu kỳ & Tile $32 \times 32 \times 32$ tính trong 535 chu kỳ, đạt 95,7\,\% đỉnh của mảng; một job $32^3$ đạt 22 tới 37\,\% tùy DRAM; chuỗi bốn job nhanh hơn chạy rời 1,60 lần nhờ chồng pha \\
+Kiểm chứng bằng mô phỏng & 79 directed test và 20 testcase ngẫu nhiên ở cấp unit, 121/121 lượt đạt trên Questa Sim; 17 testcase và 11 cấu hình burst ở cấp top, đạt 28/28 trên Questa Sim và 107/107 lượt trên Verilator; nội dung DRAM khớp từng byte, không vi phạm assertion nào trong 60 assertion RTL \\
+Đo hiệu năng theo chu kỳ & Tile $32 \times 32 \times 32$ tính trong 535 chu kỳ, đạt 95,7\,\% thông lượng đỉnh của mảng; một job $32^3$ đạt 22 tới 37\,\% tùy DRAM; chuỗi bốn job nhanh hơn chạy rời 1,60 lần nhờ chồng pha \\
 \bottomrule
 \end{tabular}
 \end{footnotesize}
@@ -29,7 +29,7 @@ Ba engine của Main FSM chạy chồng nhau đúng như đặc tả: trong chu�
 \section{Hạn chế và nút cổ chai}
 \label{sec:han_che}
 
-Nút cổ chai lớn nhất là băng thông DRAM. Trong các bài top, LOAD chiếm trung vị 48\,\% \sig{PERF_TOTAL}, còn COMPUTE chỉ chiếm 21\,\%. Với một job $32^3$, LOAD phải mang 2176 byte A, B, BIAS qua bus 32 bit, mất ít nhất 544 chu kỳ, xấp xỉ 535 chu kỳ COMPUTE. Bus dữ liệu vì vậy chỉ vừa đủ nuôi mảng $8 \times 8$ ngay cả khi DRAM không chờ. Ngay cả khi DRAM không chờ và burst dài 256 beat, một job $32^3$ chỉ đạt 37\,\% đỉnh. Ba nguyên nhân cụ thể:
+Nút cổ chai lớn nhất là băng thông DRAM. Trong các bài top, LOAD chiếm trung vị 48\,\% \sig{PERF_TOTAL}, còn COMPUTE chỉ chiếm 21\,\%. Với một job $32^3$, LOAD phải mang 2176 byte A, B, BIAS qua bus 32 bit, mất ít nhất 544 chu kỳ, xấp xỉ 535 chu kỳ COMPUTE. Bus dữ liệu vì vậy chỉ vừa đủ nuôi mảng $8 \times 8$ ngay cả khi DRAM không stall. Ngay cả khi DRAM không stall và burst dài 256 beat, một job $32^3$ chỉ đạt 37\,\% thông lượng đỉnh. Ba nguyên nhân cụ thể:
 
 \begin{itemize}
   \item Kênh đọc của DMA xử lý từng burst một: phát địa chỉ, nhận đủ dữ liệu rồi mới phát địa chỉ burst kế tiếp. Độ trễ của DRAM vì vậy cộng thẳng vào từng burst.
@@ -46,8 +46,8 @@ Giai đoạn tiếp theo gồm các việc sau, xếp theo thứ tự thực hi�
 
 \begin{enumerate}
   \item Tổng hợp và hiện thực trên FPGA, đo tài nguyên, tần số tối đa và công suất. Tham số \sig{VPU_MUL_STAGES} cho phép thêm tầng pipeline vào bộ nhân của VPU nếu kết quả timing đòi hỏi.
-  \item Ghép bộ tăng tốc vào SoC Chipyard với lõi Rocket, viết driver theo bản đồ thanh ghi ở Bảng~\ref{tab:reg_map} và đo lại số chu kỳ với DRAM thật.
+  \item Ghép bộ tăng tốc vào SoC Chipyard với lõi Rocket, viết driver theo bảng thanh ghi ở Bảng~\ref{tab:reg_map} và đo lại số chu kỳ với DRAM thật.
   \item Chạy một neural network nhỏ, ví dụ một mạng phân loại chữ số viết tay, với các lớp được chia thành job theo Bảng~\ref{tab:chia_lop}; so kết quả phân loại với mô hình chạy trên CPU.
-  \item Tăng băng thông nạp: cho DMA phát nhiều burst chờ cùng lúc, mở rộng bus dữ liệu lên 64 hoặc 128 bit, và cho COMPUTE bắt đầu khi tile đầu tiên đã có đủ dữ liệu thay vì chờ cả job.
+  \item Tăng băng thông nạp: cho DMA phát nhiều outstanding burst cùng lúc, mở rộng bus dữ liệu lên 64 hoặc 128 bit, và cho COMPUTE bắt đầu khi tile đầu tiên đã có đủ dữ liệu thay vì chờ cả job.
   \item Thêm ngắt khi chuỗi job xong hoặc lỗi, để CPU không phải đọc \sig{STATUS} liên tục.
 \end{enumerate}

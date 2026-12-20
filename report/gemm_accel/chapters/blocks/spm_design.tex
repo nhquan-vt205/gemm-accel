@@ -1,7 +1,7 @@
 \subsection{Chức năng và giao diện}
 \label{sec:spm_role}
 
-Scratchpad Memory (\sig{gemm_local_sram}, thực thể \sig{u_sram}) là bộ nhớ cục bộ duy nhất của bộ tăng tốc. Mọi dữ liệu của một tile đều đi qua khối này:
+Scratchpad Memory (\sig{gemm_local_sram}, instance \sig{u_sram}) là bộ nhớ cục bộ duy nhất của bộ tăng tốc. Mọi dữ liệu của một tile đều đi qua khối này:
 \begin{itemize}
   \item DMA ghi ma trận A, B và vector bias vào các buffer A, B, BIAS, mỗi chu kỳ một word 32 bit;
   \item Systolic Array đọc mỗi chu kỳ một vector 8 phần tử \sig{INT8} của A và một vector của B;
@@ -75,7 +75,7 @@ Mỗi bank chứa A 256 word, B 256 word, C 1024 word và BIAS 32 word. Hai bank
 
 \subsubsection{Sơ đồ khối}
 
-Cấu trúc SPM ở Hình~\ref{fig:spm_arch}. Mỗi sub-bank là một thực thể của \sig{gemm_spm_ram}: RAM một cổng 32 bit, đọc đồng bộ, viết theo mẫu RAM đọc đồng bộ chuẩn để sau này ánh xạ được vào RAM có sẵn trên FPGA. Bốn module \sig{gemm_spm_a}, \sig{gemm_spm_b}, \sig{gemm_spm_bias}, \sig{gemm_spm_c} là bốn buffer, mỗi module tự tính địa chỉ cục bộ, chọn DMA hay Systolic Array/VPU được đọc ghi từng sub-bank và ghép dữ liệu ra. Module đỉnh chỉ giải mã \sig{i_dw_buf} thành ba tín hiệu ghi cho A, B, BIAS và giữ thanh ghi \sig{o_dr_rvalid}.
+Cấu trúc SPM ở Hình~\ref{fig:spm_arch}. Mỗi sub-bank là một instance của \sig{gemm_spm_ram}: RAM một cổng 32 bit, đọc đồng bộ, viết theo mẫu RAM đọc đồng bộ chuẩn để sau này ánh xạ được vào RAM có sẵn trên FPGA. Bốn module \sig{gemm_spm_a}, \sig{gemm_spm_b}, \sig{gemm_spm_bias}, \sig{gemm_spm_c} là bốn buffer, mỗi module tự tính địa chỉ cục bộ, chọn DMA hay Systolic Array/VPU được đọc ghi từng sub-bank và ghép dữ liệu ra. Module top chỉ giải mã \sig{i_dw_buf} thành ba tín hiệu ghi cho A, B, BIAS và giữ thanh ghi \sig{o_dr_rvalid}.
 
 \begin{figure}[htbp]
 \centering
@@ -176,7 +176,7 @@ Vì $i_0$ và $j_0$ luôn là bội của 8, không lần đọc hay ghi nào ch
   \item Đọc A $(i_0, k)$: 8 hàng có $i[2{:}0] = 0 \dots 7$ nằm ở 8 sub-bank, cùng địa chỉ cục bộ $\{i_0[4{:}3],\ k[4{:}2]\}$. Lane $r$ là byte $k[1{:}0]$ của word đọc từ sub-bank $r$.
   \item Đọc B $(k, j_0)$: 8 cột nằm trong hai word liền nhau, một ở sub-bank 0 và một ở sub-bank 1.
   \item Đọc BIAS và ghi C \sig{INT32}: phần tử $c$ ở sub-bank $c$.
-  \item Ghi C \sig{INT8}: 8 byte nằm trong hai word, ở hai sub-bank $\{j_0[4{:}3], 0\}$ và $\{j_0[4{:}3], 1\}$; byte enable lấy từ mặt nạ phần tử. Sáu sub-bank còn lại không bị chạm.
+  \item Ghi C \sig{INT8}: 8 byte nằm trong hai word, ở hai sub-bank $\{j_0[4{:}3], 0\}$ và $\{j_0[4{:}3], 1\}$; byte enable lấy từ bit mask phần tử. Sáu sub-bank còn lại không bị truy cập.
   \item DMA: mỗi chu kỳ một word ghi và một word đọc, mỗi word ở đúng một sub-bank.
 \end{itemize}
 
@@ -205,7 +205,7 @@ always_comb
 
 Dữ liệu ra ở chu kỳ sau lệnh, nên bank và byte cần chọn cũng được chốt lại một chu kỳ trong \sig{bank_q}, \sig{byte_q}. Hai thanh ghi này nạp ở mọi chu kỳ và không có reset. Từ thanh ghi đầu ra RAM tới cổng ra chỉ có mux bank và mux byte, không có đường tổ hợp nào từ địa chỉ vào tới dữ liệu ra.
 
-buffer B và BIAS có cùng cấu trúc, chỉ khác ánh xạ. Ở buffer C, VPU ghi còn DMA đọc. Với lệnh ghi \sig{INT8}, một khối tổ hợp chỉ cho hai sub-bank $\{j_0[4{:}3], w\}$ có byte enable khác 0, và \sig{cmp_sel} của sub-bank chỉ bằng 1 khi byte enable khác 0. Vì vậy một lệnh ghi \sig{INT8} chỉ bật hai RAM, và byte có mặt nạ 0 giữ nguyên giá trị cũ. Đây cũng là cách chặn ghi các cột thừa khi N không là bội của 8.
+buffer B và BIAS có cùng cấu trúc, chỉ khác ánh xạ. Ở buffer C, VPU ghi còn DMA đọc. Với lệnh ghi \sig{INT8}, một khối tổ hợp chỉ cho hai sub-bank $\{j_0[4{:}3], w\}$ có byte enable khác 0, và \sig{cmp_sel} của sub-bank chỉ bằng 1 khi byte enable khác 0. Vì vậy một lệnh ghi \sig{INT8} chỉ bật hai RAM, và byte có bit mask bằng 0 giữ nguyên giá trị cũ. Đây cũng là cách chặn ghi các cột thừa khi N không là bội của 8.
 
 
 Thanh ghi duy nhất có reset là \sig{o_dr_rvalid}: \sig{rst_n} bất đồng bộ xóa nó, \sig{i_soft_clr} xóa nó đồng bộ, ngược lại nó nhận \sig{i_dr_valid} của chu kỳ trước. Soft clear vì thế hủy phản hồi của lệnh đọc đang chờ, nên DMA không nhận một word không mong đợi sau khi lượt chạy bị hủy. Nội dung RAM, thanh ghi đầu ra RAM và 9 bit thanh ghi chọn không có reset; DMA luôn nạp dữ liệu trước khi Systolic Array và VPU đọc.

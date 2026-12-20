@@ -3,11 +3,11 @@
 
 Sau khi Systolic Array $8\times 8$ (\sig{gemm_systolic_array}) tính xong một tile $C = A \times B$, các bộ tích lũy \sig{INT32} được xả ra theo row segment, mỗi chu kỳ $P = 8$ phần tử (bus 256 bit). Giả sử ghi thẳng toàn bộ ma trận $C$ ở dạng \sig{INT32} về DRAM (\sig{i_post_en = 0}) với tile tối đa $M = N = K = 32$. Kênh ghi DMA khi đó phải phát 1024 beat, tức ít nhất 1024 chu kỳ. Con số này gần gấp đôi 535 chu kỳ tính của Systolic Array.
 
-Khối \sig{gemm_vpu} (thực thể \sig{u_vpu}) nằm trên đường xả giữa \sig{u_array} và cổng ghi buffer C của SPM. Khi \sig{i_post_en = 1}, VPU làm năm bước trên từng row segment: cộng bias, nhân $M_0$, dịch phải làm tròn về $+\infty$, ReLU (tùy chọn) và kẹp về \sig{INT8}. Kết quả 8 bit làm số beat ghi ra DRAM giảm 4 lần (256 beat cho $32\times 32$). Khi \sig{i_post_en = 0}, VPU chạy bypass qua cùng pipeline và ghi \sig{INT32} vào buffer C.
+Khối \sig{gemm_vpu} (instance \sig{u_vpu}) nằm trên đường drain giữa \sig{u_array} và cổng ghi buffer C của SPM. Khi \sig{i_post_en = 1}, VPU làm năm bước trên từng row segment: cộng bias, nhân $M_0$, dịch phải làm tròn về $+\infty$, ReLU (tùy chọn) và clamp về \sig{INT8}. Kết quả 8 bit làm số beat ghi ra DRAM giảm 4 lần (256 beat cho $32\times 32$). Khi \sig{i_post_en = 0}, VPU chạy bypass qua cùng pipeline và ghi \sig{INT32} vào buffer C.
 
 \sig{gemm_vpu} là pipeline thẳng 8 lane, có ba đặc điểm:
 \begin{itemize}
-  \item \textbf{8 lane song song:} Tám thực thể \sig{gemm_vpu_lane} xử lý $P = 8$ phần tử của một row segment 256 bit trong cùng chu kỳ.
+  \item \textbf{8 lane song song:} Tám instance \sig{gemm_vpu_lane} xử lý $P = 8$ phần tử của một row segment 256 bit trong cùng chu kỳ.
   \item \textbf{Độ trễ cố định:} Từ \sig{i_row_valid = 1} tới \sig{o_c_wr_en = 1} luôn là \sig{LAT = 4} chu kỳ, ở cả chế độ hậu xử lý và bypass.
   \item \textbf{Không backpressure, không FSM:} Khối nhận 1 row segment/chu kỳ, không có \sig{ready}, FSM, bộ đếm hay cờ lỗi, và không giữ trạng thái giữa các job; bốn tín hiệu cấu hình (\sig{i_post_en}, \sig{i_relu_en}, \sig{i_quant_m0}, \sig{i_quant_shift}) được Main FSM giữ ổn định suốt pha tính toán.
 \end{itemize}
@@ -27,7 +27,7 @@ Khối \sig{gemm_vpu} (thực thể \sig{u_vpu}) nằm trên đường xả gi�
 \midrule
 \multicolumn{4}{@{}l}{\textit{Nhóm 2: Cấu hình job}} \\
 \sig{i_post_en} & 1 & In & Chọn chế độ: \sig{1} thực hiện hậu xử lý xuất \sig{INT8}, \sig{0} bypass xuất \sig{INT32}. \\
-\sig{i_relu_en} & 1 & In & Bật kẹp cận dưới tại $0$ (ReLU) khi \sig{i_post_en = 1}. \\
+\sig{i_relu_en} & 1 & In & Bật clamp cận dưới tại $0$ (ReLU) khi \sig{i_post_en = 1}. \\
 \sig{i_quant_m0} & 32 & In & Hệ số nhân lượng tử hóa tĩnh \sig{M0} dạng số nguyên có dấu 32 bit. \\
 \sig{i_quant_shift} & 5 & In & Giá trị dịch phải phụ trợ \sig{sh} trong dải $0 \dots 31$ (tổng mức dịch $31 + sh$). \\
 \midrule
@@ -55,7 +55,7 @@ Khối \sig{gemm_vpu} (thực thể \sig{u_vpu}) nằm trên đường xả gi�
 \subsection{Kiến trúc và hoạt động}
 \label{sec:vpu_arch}
 
-Khối \sig{gemm_vpu} gồm ba module (Hình~\ref{fig:vpu_arch}): \sig{gemm_vpu} giữ bốn tầng pipeline, chuyển metadata và đóng gói dữ liệu ra; \sig{gemm_vpu_lane} chứa ba tầng thanh ghi dữ liệu của một cột; \sig{gemm_vpu_requant} là mạch tổ hợp đổi tích 64 bit thành \sig{INT8} đã kẹp.
+Khối \sig{gemm_vpu} gồm ba module (Hình~\ref{fig:vpu_arch}): \sig{gemm_vpu} giữ bốn tầng pipeline, chuyển metadata và đóng gói dữ liệu ra; \sig{gemm_vpu_lane} chứa ba tầng thanh ghi dữ liệu của một cột; \sig{gemm_vpu_requant} là mạch tổ hợp đổi tích 64 bit thành \sig{INT8} đã clamp.
 
 \begin{figure}[htbp]
 \centering
@@ -226,7 +226,7 @@ Y[i][j] &= \min\big(\max(y,\ lo),\ 127\big) && \text{với } lo = (\sig{i_relu} 
 \end{aligned}
 \]
 
-Mọi phép cộng tích lũy, cả trong Systolic Array lẫn $C + bias$, đều tràn vòng (wrap-around). Bước kẹp về $[-128, 127]$ trong \sig{gemm_vpu_requant} là chỗ kẹp duy nhất trong thiết kế.
+Mọi phép cộng tích lũy, cả trong Systolic Array lẫn $C + bias$, đều tràn vòng (wrap-around). Bước clamp về $[-128, 127]$ trong \sig{gemm_vpu_requant} là chỗ clamp duy nhất trong thiết kế.
 
 Nếu hiện thực trực tiếp công thức $(prod + 2^{30+sh}) \ggg (31+sh)$, mỗi lane sẽ cần một bộ cộng 64 bit với hằng số dịch động $2^{30+sh}$ theo sau bởi một bộ dịch phải 64 bit đầy đủ. \sig{gemm_vpu_requant} làm hai bước trên 34 và 35 bit, cho kết quả khớp từng bit (Đoạn mã~\ref{lst:vpu_requant}):
 
@@ -244,7 +244,7 @@ always_comb begin
 end
 \end{lstlisting}
 
-Số bit dịch $n = 31 + sh$ thỏa $n - 1 = 30 + sh \ge 30$, nên 30 bit thấp \sig{i_prod[29:0]} có thể bỏ trước khi dịch mà \sig{t} không đổi; làm tròn nửa lên khi đó chỉ còn là cộng 1 rồi lấy \sig{t_plus_1[34:1]}. \sig{t} phải giữ 34 bit có dấu (và \sig{t_plus_1} 35 bit để cộng 1 không tràn) chứ không cắt về 32 bit, vì trường hợp $acc = -2^{31}, M_0 = -2^{31}, sh = 0$ cho $prod = +2^{62}$ và $t = +2^{32}$, vượt miền \sig{INT32}.
+Số bit dịch $n = 31 + sh$ thỏa $n - 1 = 30 + sh \ge 30$, nên 30 bit thấp \sig{i_prod[29:0]} có thể bỏ trước khi dịch mà \sig{t} không đổi; làm tròn round half-up khi đó chỉ còn là cộng 1 rồi lấy \sig{t_plus_1[34:1]}. \sig{t} phải giữ 34 bit có dấu (và \sig{t_plus_1} 35 bit để cộng 1 không tràn) chứ không cắt về 32 bit, vì trường hợp $acc = -2^{31}, M_0 = -2^{31}, sh = 0$ cho $prod = +2^{62}$ và $t = +2^{32}$, vượt miền \sig{INT32}.
 
 Bảng~\ref{tab:vpu_arith_ex} cho năm trường hợp: dương, âm, đúng nửa đơn vị ($+0{,}5$ và $-0{,}5$) và cực trị vượt 32 bit. Bảng~\ref{tab:vpu_2x8_ex} cho đủ 16 phần tử của bài toán mẫu $2\times 8$ ($M=2, N=8, K=4$) với $M_0 = 1{.}717{.}986{.}918$ (\sig{0x66666666}), $sh = 5$, \sig{i_post_en = 1}, \sig{i_relu_en = 1} và $bias = (500, -300, 200, -1000, 100, 3000, -50, 25)$; testbench so kết quả mô phỏng với bảng này.
 
@@ -308,7 +308,7 @@ $(1,7)$ & $-3$ & $25$ & $22$ & $37{.}795{.}712{.}196$ & $1$ & $1$ & $1$ & \\
   \item \textbf{Chế độ hậu xử lý 8 bit (\sig{i_post_en = 1}):} Tám byte kết quả nằm ở 64 bit thấp \sig{o_c_wr_data[63:0]} (lane $c$ ở \sig{[8c +: 8]}), \sig{o_c_wr_fmt = 1}, 192 bit cao \sig{[255:64]} bằng 0.
 \end{itemize}
 
-Khi $N$ không chia hết cho 8, Systolic Array vẫn xả đủ 8 lane nhưng hạ \sig{i_row_mask[c]} ở các cột ngoài biên ($j_0 + c \ge N$). Mask đi qua \sig{meta1..meta3} tới \sig{o_c_wr_mask} và chặn ghi các ô đó trong buffer C. Các lane độc lập nên giá trị rác ở lane bị che không ảnh hưởng cột khác. VPU không có xung báo xong; Systolic Array dùng hằng \sig{gemm_pkg::VPU_LATENCY = 4}, chờ 4 chu kỳ sau row segment cuối $D_{\text{last}}$ rồi bật \sig{o_pe_done} ở $D_{\text{last}} + 5$. Cả hai module kiểm tra bằng \texttt{\$error} lúc elaboration rằng \sig{P == 8}, \sig{MUL_STAGES == 1} và \sig{LAT == gemm_pkg::VPU_LATENCY}.
+Khi $N$ không chia hết cho 8, Systolic Array vẫn xả đủ 8 lane nhưng hạ \sig{i_row_mask[c]} ở các cột ngoài biên ($j_0 + c \ge N$). Mask đi qua \sig{meta1..meta3} tới \sig{o_c_wr_mask} và chặn ghi các ô đó trong buffer C. Các lane độc lập nên giá trị rác ở lane bị mask không ảnh hưởng cột khác. VPU không có xung báo xong; Systolic Array dùng hằng \sig{gemm_pkg::VPU_LATENCY = 4}, chờ 4 chu kỳ sau row segment cuối $D_{\text{last}}$ rồi bật \sig{o_pe_done} ở $D_{\text{last}} + 5$. Cả hai module kiểm tra bằng \texttt{\$error} lúc elaboration rằng \sig{P == 8}, \sig{MUL_STAGES == 1} và \sig{LAT == gemm_pkg::VPU_LATENCY}.
 
 \subsubsection{Reset, soft clear và assertion trong RTL}
 

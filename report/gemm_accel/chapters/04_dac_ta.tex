@@ -6,13 +6,13 @@
 
 Mỗi lần chạy, bộ tăng tốc xử lý một chuỗi descriptor do CPU dựng sẵn trong DRAM. Mỗi descriptor là một job tính $C = A \times B$, với A có kích thước $M \times K$ và B có kích thước $K \times N$. A và B là số nguyên có dấu 8 bit (INT8), còn C tích lũy trên số nguyên có dấu 32 bit (INT32). Một descriptor giới hạn $1 \le M \le 32$ và $N, K \in \{4, 8, \dots, 32\}$. Ma trận lớn hơn được phần mềm chia thành nhiều descriptor theo từng dải 32 hàng, 32 cột hoặc 32 phần tử của chiều K.
 
-Kết quả ra DRAM ở một trong hai dạng, do bit \sig{POST_EN} của descriptor chọn. Khi \sig{POST_EN = 0}, C được ghi nguyên dạng \sig{INT32}. Khi \sig{POST_EN = 1}, VPU cộng bias theo cột, lượng tử hóa lại về \sig{INT8}, áp ReLU nếu \sig{RELU_EN = 1} rồi kẹp về $[-128, 127]$:
+Kết quả ra DRAM ở một trong hai dạng, do bit \sig{POST_EN} của descriptor chọn. Khi \sig{POST_EN = 0}, C được ghi nguyên dạng \sig{INT32}. Khi \sig{POST_EN = 1}, VPU cộng bias theo cột, lượng tử hóa lại về \sig{INT8}, áp ReLU nếu \sig{RELU_EN = 1} rồi clamp về $[-128, 127]$:
 \begin{align}
 acc &= C[i][j] + bias[j] \pmod{2^{32}}, \nonumber\\
 y &= \left(acc \cdot M_0 + 2^{30+sh}\right) \gg (31 + sh), \label{eq:requant}\\
 Y[i][j] &= \min\!\left(\max\!\left(y', -128\right), 127\right), \quad y' = \begin{cases} \max(y, 0) & \text{nếu } \sig{RELU_EN} = 1 \\ y & \text{nếu không} \end{cases} \nonumber
 \end{align}
-trong đó $M_0$ là hệ số INT32 có dấu và $sh \in [0, 31]$, cả hai lấy từ descriptor. Phép dịch là dịch số học trên 64 bit, nên kết quả làm tròn nửa lên. Kết quả trong DRAM phải khớp từng bit với golden model ở mục~\ref{sec:golden} khi chạy lần lượt từng descriptor theo thứ tự chuỗi. Yêu cầu này giữ nguyên dù các pha của những descriptor kế nhau chạy chồng nhau tới mức nào.
+trong đó $M_0$ là hệ số INT32 có dấu và $sh \in [0, 31]$, cả hai lấy từ descriptor. Phép dịch là dịch số học trên 64 bit, nên kết quả làm tròn round half-up. Kết quả trong DRAM phải khớp từng bit với golden model ở mục~\ref{sec:golden} khi chạy lần lượt từng descriptor theo thứ tự chuỗi. Yêu cầu này giữ nguyên dù các pha của những descriptor kế nhau chạy chồng nhau tới mức nào.
 
 CPU không theo dõi từng job. CPU ghi địa chỉ descriptor đầu vào \sig{DESC_PTR}, ghi bit START, rồi đọc \sig{STATUS} theo kiểu polling cho tới khi thấy DONE hoặc ERROR. Thiết kế không có ngắt, không hỗ trợ $C \mathrel{+}= A \times B$, không có bộ nhớ ảo và không cho lập trình một phép GEMM trực tiếp qua thanh ghi.
 
@@ -38,7 +38,7 @@ CPU không theo dõi từng job. CPU ghi địa chỉ descriptor đầu vào \si
 \sig{VPU_LATENCY} & 4 chu kỳ & $3 + \sig{VPU_MUL_STAGES}$, với \sig{VPU_MUL_STAGES} $= 1$ \\
 buffer A / B / C / BIAS & 256 / 256 / 1024 / 32 word & Mỗi bank; hai bank mỗi buffer, tổng 3136 word (12,25 KiB) \\
 \sig{SRAM_RD_LAT} & 1 chu kỳ & Độ trễ đọc của mọi cổng SPM \\
-Burst chưa kết thúc & 1 đọc + 1 ghi & Mỗi kênh DMA giữ tối đa một burst đang chạy \\
+Outstanding burst & 1 đọc + 1 ghi & Mỗi kênh DMA giữ tối đa một burst đang chạy \\
 \bottomrule
 \end{tabular}
 \endgroup
@@ -83,14 +83,14 @@ Mọi hằng số dùng chung nằm trong \sig{gemm_pkg}: \sig{MAX_DIM}, \sig{VP
 
 Cổng master không phát ID, không dùng burst kiểu WRAP hay FIXED và không ghi từng byte. Vì N và K là bội của 4 và mọi địa chỉ cơ sở căn 4 byte, mỗi hàng ma trận bắt đầu và kết thúc đúng biên word, nên \sig{wstrb} luôn bằng \sig{4'b1111}. Hai tham số của top là \sig{PE_ARRAY_SIZE} và \sig{MAX_BURST_BEATS}; testbench mức hệ thống dùng tham số thứ hai để đo ảnh hưởng của độ dài burst ở mục~\ref{sec:hieu_nang}.
 
-\section{Bản đồ thanh ghi}
+\section{Bảng thanh ghi (Register Map)}
 \label{sec:ban_do_thanh_ghi}
 
-Vùng MMIO rộng 4 KiB, mỗi thanh ghi rộng 32 bit. Các offset \sig{0x008} … \sig{0x024} và \sig{0x03C} dự trữ: đọc ra 0, ghi bị bỏ qua.
+Vùng MMIO rộng 4 KiB, mỗi thanh ghi rộng 32 bit. Các offset \sig{0x008} … \sig{0x024} và \sig{0x03C} là reserved: đọc ra 0, ghi bị bỏ qua.
 
 \begin{table}[htbp]
 \centering
-\caption{Bản đồ thanh ghi của gemm\_accel}
+\caption{Bảng thanh ghi của gemm\_accel}
 \label{tab:reg_map}
 \begingroup\footnotesize
 \begin{tabular}{@{}L{0.10} L{0.19} C{0.10} L{0.17} L{0.44}@{}}
@@ -162,7 +162,7 @@ Một descriptor gồm 16 word (64 byte), căn 64 byte trong DRAM. Bảng~\ref{t
 9 & \sig{QM0} & Hệ số $M_0$, INT32 có dấu \\
 10 & \sig{QSHIFT} & [4:0] lượng dịch $sh$ \\
 11 & \sig{TAG} & Phần mềm tự dùng, phần cứng không đọc \\
-12 … 15 & & Dự trữ, phải bằng 0 \\
+12 … 15 & & Reserved, phải bằng 0 \\
 \bottomrule
 \end{tabular}
 \endgroup
@@ -175,7 +175,7 @@ Sau khi đọc đủ 16 word, Main FSM kiểm tra descriptor trong một chu k�
   \item M nằm ngoài $[1, 32]$, hoặc N, K không thuộc $\{4, 8, \dots, 32\}$;
   \item một địa chỉ được dùng không căn 4 byte, hoặc \sig{NEXT_PTR} không căn 64 byte khi \sig{LAST = 0};
   \item một stride khác 0 mà nhỏ hơn độ dài hàng hoặc không là bội của 4;
-  \item một bit hay word dự trữ khác 0;
+  \item một bit hay word reserved khác 0;
   \item \sig{RELU_EN = 1} trong khi \sig{POST_EN = 0};
   \item \sig{REUSE_B = 1} ở descriptor đầu chuỗi, hoặc K, N khác descriptor ngay trước.
 \end{itemize}

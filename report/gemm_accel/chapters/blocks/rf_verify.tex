@@ -23,7 +23,7 @@ Bảng~\ref{tab:rf_sva} tổng hợp các điều kiện kiểm tra bằng Syste
 Giao thức AXI4-Lite & \sig{bvalid} giữ tới khi có \sig{bready}; \sig{rvalid} và \sig{rdata} giữ khi chưa có \sig{rready}; \sig{bresp = rresp = OKAY}; khi B chờ nhận thì \sig{awready = wready = 0}; khi R chờ nhận thì \sig{arready = 0}. \\
 Lệnh và trạng thái & \sig{o_start_pulse} chỉ phát khi chu kỳ trước không bận và không có \sig{i_soft_busy}, \sig{i_soft_clr}, \sig{o_soft_req}; tối đa một trong ba cờ BUSY, DONE và ERROR bằng 1; địa chỉ tác vụ ổn định qua các chu kỳ bận liên tiếp; không đồng thời \sig{o_start_pulse} và \sig{o_soft_req}; \sig{ERR_CODE} $\le 4$ và khác 0 thì ERROR = 1; hai xung lệnh dài đúng một chu kỳ và cùng chu kỳ với \sig{bvalid}. \\
 Giả thiết về Main FSM & \sig{i_done_pulse} và \sig{i_err_pulse} chỉ xuất hiện khi đang bận và không trùng chu kỳ. \\
-Giải mã và reset & Đọc \sig{CTRL} và các offset dự trữ trả về 0. Checker có thêm điều kiện kiểm tra X/Z sau reset. Do các lượt kiểm thử dùng mô phỏng hai trạng thái trên Verilator, kết quả hiện tại chưa xác minh được yêu cầu này. \\
+Giải mã và reset & Đọc \sig{CTRL} và các offset reserved trả về 0. Checker có thêm điều kiện kiểm tra X/Z sau reset. Do các lượt kiểm thử dùng mô phỏng hai trạng thái trên Verilator, kết quả hiện tại chưa xác minh được yêu cầu này. \\
 \midrule
 Scoreboard & \sig{wr_fire} dài một chu kỳ và \sig{bvalid} lên ngay chu kỳ kế; mỗi \sig{wr_fire} mang đúng một lệnh ghi đã gửi theo thứ tự; cuối test không còn lệnh ghi chờ và số \sig{wr_fire} bằng số phản hồi B đã hoàn tất cộng số phản hồi B bị reset hủy. \\
 \midrule
@@ -36,11 +36,11 @@ Scoreboard & \sig{wr_fire} dài một chu kỳ và \sig{bvalid} lên ngay chu k�
 \FloatBarrier
 \subsubsection{Kết quả testcase}
 
-Bảng~\ref{tab:rf_tc_summary} tổng hợp kết quả trên Verilator~5.020 (GCC~13.3, Ubuntu~24.04). 18 testcase từ \sig{TC_RF_001} đến \sig{TC_RF_018} được chạy với các \sig{SEED} từ 1 đến 5. Trong đó, 17 testcase đầu là testcase có hướng, còn \sig{TC_RF_018} sinh chuỗi thao tác ngẫu nhiên theo \sig{SEED}.
+Bảng~\ref{tab:rf_tc_summary} tổng hợp kết quả trên Verilator~5.020 (GCC~13.3, Ubuntu~24.04). 18 testcase từ \sig{TC_RF_001} đến \sig{TC_RF_018} được chạy với các \sig{SEED} từ 1 đến 5. Trong đó, 17 testcase đầu là directed test, còn \sig{TC_RF_018} sinh chuỗi thao tác ngẫu nhiên theo \sig{SEED}.
 
 Với mỗi seed dữ liệu từ 101 đến 103, script sinh testcase thực hiện 200 lần chọn thao tác. Mỗi lần nạp trước bộ đếm bằng \sig{PERF_PRE}, chương trình bổ sung một lệnh điều khiển pha, một lệnh kết thúc tác vụ và bốn lần đọc PERF. Ba tệp lần lượt chứa 230, 236 và 218 lệnh.
 
-Mỗi bộ dữ liệu được mô phỏng với ba cấu hình độ trễ của giao diện AXI4-Lite. \sig{SEED = 1} dùng đúng độ trễ có trong tệp. \sig{SEED = 2} và \sig{SEED = 3} thay đổi độ trễ AW, W, AR và thời gian chờ nhận B, R, giữ nguyên dữ liệu và thứ tự lệnh. Cả $18\times5+3\times3=99$ lượt kiểm thử chức năng đều đạt. Ngoài 99 lượt này còn 101 bộ dữ liệu bổ sung: 100 bộ với seed 104 đến 203, mỗi bộ 500 lần chọn thao tác, và một bộ với seed 204, 2\,000 lần chọn. Mỗi bộ chạy với ba \sig{SEED} 1, 2 và 3. Cả 303 lượt bổ sung đều đạt. Kết quả lint và kiểm thử đột biến nằm ở cuối Bảng~\ref{tab:rf_tc_summary}.
+Mỗi bộ dữ liệu được mô phỏng với ba cấu hình độ trễ của giao diện AXI4-Lite. \sig{SEED = 1} dùng đúng độ trễ có trong tệp. \sig{SEED = 2} và \sig{SEED = 3} thay đổi độ trễ AW, W, AR và thời gian chờ nhận B, R, giữ nguyên dữ liệu và thứ tự lệnh. Cả $18\times5+3\times3=99$ lượt kiểm thử chức năng đều đạt. Ngoài 99 lượt này còn 101 bộ dữ liệu bổ sung: 100 bộ với seed 104 đến 203, mỗi bộ 500 lần chọn thao tác, và một bộ với seed 204, 2\,000 lần chọn. Mỗi bộ chạy với ba \sig{SEED} 1, 2 và 3. Cả 303 lượt bổ sung đều đạt. Kết quả lint và mutation testing nằm ở cuối Bảng~\ref{tab:rf_tc_summary}.
 
 \begingroup\footnotesize
 \begin{longtable}{@{}L{0.17} L{0.18} L{0.51} L{0.14}@{}}
@@ -59,10 +59,10 @@ Mỗi bộ dữ liệu được mô phỏng với ba cấu hình độ trễ c�
 \endfoot
 \sig{TC_RF_001} & Reset & Giá trị reset của mọi thanh ghi; reset bất đồng bộ khi đang bận, khi B hoặc R đang chờ nhận, khi mới nhận AW hoặc W. & 5/5 PASS \\
 \sig{TC_RF_002} & \sig{DESC_PTR} & Đọc và ghi dữ liệu 32 bit với 16 mẫu byte strobe; không phát \sig{o_start_pulse}, không đổi \sig{o_cfg_desc_ptr}. & 5/5 PASS \\
-\sig{TC_RF_003} & Read-only registers & Ghi vào thanh ghi RO, word dự trữ, offset ngoài bản đồ; phản hồi \sig{OKAY} và không đổi giá trị nào. & 5/5 PASS \\
+\sig{TC_RF_003} & Read-only registers & Ghi vào thanh ghi RO, word reserved, offset không ánh xạ (unmapped); phản hồi \sig{OKAY} và không đổi giá trị nào. & 5/5 PASS \\
 \sig{TC_RF_004} & \sig{START} & Chấp nhận khi không bận, thời điểm phát xung, ghi \sig{DESC_PTR} khi bận, \sig{START} lần hai lấy địa chỉ mới. & 5/5 PASS \\
 \sig{TC_RF_005} & \sig{START} rejected & \sig{START} khi bận và khi \sig{i_soft_busy = 1}; không phát \sig{o_start_pulse}, không đổi trạng thái. & 5/5 PASS \\
-\sig{TC_RF_006} & \sig{CTRL} decode & \sig{SOFT_RESET}, cả hai bit, \sig{wstrb[0] = 0}, bit dự trữ, \sig{SOFT_RESET} khi bận; \sig{DESC_PTR} giữ qua soft reset. & 5/5 PASS \\
+\sig{TC_RF_006} & \sig{CTRL} decode & \sig{SOFT_RESET}, cả hai bit, \sig{wstrb[0] = 0}, bit reserved, \sig{SOFT_RESET} khi bận; \sig{DESC_PTR} giữ qua soft reset. & 5/5 PASS \\
 \sig{TC_RF_007} & DONE & Cờ DONE giữ tới lệnh \sig{START} sau, \sig{DESC_DONE_CNT}, PERF không đếm khi không bận. & 5/5 PASS \\
 \sig{TC_RF_008} & ERROR & \sig{ERR_CODE} 1 tới 4, \sig{ERR_DESC_ADDR}; \sig{START} mới đưa về BUSY với \sig{ERR_CODE = 0}. & 5/5 PASS \\
 \sig{TC_RF_009} & Soft reset & \sig{STATUS} đọc ra \sig{0x0000_0002} khi \sig{i_soft_busy = 1}; \sig{i_soft_clr} xóa trạng thái và PERF; ưu tiên \sig{i_soft_clr} trên DONE và trên \sig{START}. & 5/5 PASS \\
@@ -83,7 +83,7 @@ Mutation (PERF) & PERF read while BUSY & Ép từng nhánh đọc PERF trả sai
 \end{longtable}
 \endgroup
 
-Kiểm thử đột biến (mutation testing) đưa từng lỗi có chủ đích vào một bản sao RTL rồi chạy lại các testcase. Trong nhóm thứ nhất, SVA bên trong RTL được tắt để đánh giá khả năng phát hiện lỗi của testbench. Mỗi biến thể được chạy với testcase có hướng tương ứng và với \sig{TC_RF_018}. Các testcase có hướng phát hiện cả 14 biến thể, còn riêng \sig{TC_RF_018} với \sig{SEED = 1} phát hiện 10/14. Trong nhóm thứ hai, SVA được bật và bốn biến thể khác được chạy với ba bộ dữ liệu Python. Mỗi biến thể bị ít nhất hai trong ba bộ dữ liệu phát hiện.
+Mutation testing đưa từng lỗi có chủ đích vào một bản sao RTL rồi chạy lại các testcase. Trong nhóm thứ nhất, SVA bên trong RTL được tắt để đánh giá khả năng phát hiện lỗi của testbench. Mỗi biến thể được chạy với directed test tương ứng và với \sig{TC_RF_018}. Các directed test phát hiện cả 14 biến thể, còn riêng \sig{TC_RF_018} với \sig{SEED = 1} phát hiện 10/14. Trong nhóm thứ hai, SVA được bật và bốn biến thể khác được chạy với ba bộ dữ liệu Python. Mỗi biến thể bị ít nhất hai trong ba bộ dữ liệu phát hiện.
 
 \Needspace{8\baselineskip}
 Nhóm thứ ba kiểm tra riêng đường đọc PERF khi BUSY. Trong mỗi bản sao, một nhánh đọc trả về \sig{0xDEAD_BEEF} khi \sig{busy_flag = 1}, và ca \sig{TC_RF_010} phát hiện cả bốn lỗi. Các kết quả này chỉ phản ánh khả năng phát hiện những biến thể đã thử, chưa đủ để kết luận testbench phát hiện được mọi lỗi thiết kế.
@@ -110,7 +110,7 @@ Chu kỳ chờ nhận B / R (\sig{valid = 1}, \sig{ready = 0}) & 369 / 314 chu k
 \sig{i_done_pulse} / \sig{i_err_pulse} & 66 / 21 lần & Hai cách kết thúc tác vụ. \\
 \sig{i_soft_clr} khi không bận / khi bận & 22 / 20 lần & Xóa cờ trạng thái, mã lỗi và PERF ở cả hai trạng thái. \\
 Đọc \sig{STATUS} thấy BUSY / DONE / ERROR & 53 / 35 / 21 lần & Phần mềm quan sát được cả ba cờ. \\
-Đọc word trả 0 (\sig{CTRL}, dự trữ, ngoài bản đồ) & 96 lần & Nhánh \sig{default} của mux đọc. \\
+Đọc word trả 0 (\sig{CTRL}, reserved, unmapped) & 96 lần & Nhánh \sig{default} của mux đọc. \\
 Số vi phạm assertion (\sig{sva_err}) & 0 & Bộ kiểm tra không ghi nhận vi phạm trong 21 lượt này. \\
 \bottomrule
 \end{tabular}

@@ -1,7 +1,7 @@
 \subsection{Chức năng và giao diện}
 \label{sec:sa_role}
 
-Systolic Array (\sig{gemm_systolic_array}, thực thể \sig{u_array}) làm pha tính của mỗi tile ma trận. Sau khi DMA nạp xong A ($M \times K$) và B ($K \times N$) vào SPM, Main FSM phát một xung \sig{i_pe_start}. Từ đó khối tự đọc A, B từ SPM, tính $C = A \times B$ và đẩy kết quả sang VPU theo từng row segment 8 phần tử \sig{INT32}, mỗi chu kỳ một đoạn. Khi đoạn cuối đã được VPU ghi vào buffer C, khối phát xung \sig{o_pe_done}. Kích thước hợp lệ là $1 \le M \le 32$ và $N, K \in \{4, 8, \dots, 32\}$. Main FSM đã kiểm tra kích thước trước khi phát lệnh nên khối không có đầu ra lỗi.
+Systolic Array (\sig{gemm_systolic_array}, instance \sig{u_array}) làm pha tính của mỗi tile ma trận. Sau khi DMA nạp xong A ($M \times K$) và B ($K \times N$) vào SPM, Main FSM phát một xung \sig{i_pe_start}. Từ đó khối tự đọc A, B từ SPM, tính $C = A \times B$ và đẩy kết quả sang VPU theo từng row segment 8 phần tử \sig{INT32}, mỗi chu kỳ một đoạn. Khi đoạn cuối đã được VPU ghi vào buffer C, khối phát xung \sig{o_pe_done}. Kích thước hợp lệ là $1 \le M \le 32$ và $N, K \in \{4, 8, \dots, 32\}$. Main FSM đã kiểm tra kích thước trước khi phát lệnh nên khối không có đầu ra lỗi.
 
 Khối được thiết kế quanh bốn quyết định: systolic array thay vì mảng broadcast, kiểu dataflow output-stationary, lưới $8 \times 8$ và lịch cố định không handshake. Mục~\ref{sec:sa_dse} so từng quyết định với phương án thay thế về hiệu năng, diện tích, năng lượng và timing.
 
@@ -50,11 +50,11 @@ Bảng~\ref{tab:sa_ports} liệt kê các cổng của khối.
 
 Dữ liệu đi theo một chiều từ trên xuống trong Hình~\ref{fig:sa_arch}:
 \begin{itemize}
-  \item \sig{gemm_tile_seq} (\sig{u_seq}) đếm tile và bước $k$, phát yêu cầu đọc SPM và gửi thông tin của từng tile (metadata) cho khối xả.
+  \item \sig{gemm_tile_seq} (\sig{u_seq}) đếm tile và bước $k$, phát yêu cầu đọc SPM và gửi thông tin của từng tile (metadata) cho khối Drain.
   \item \sig{gemm_skew} (\sig{u_skew}) chốt dữ liệu SPM vào một tầng đầu vào, rồi làm trễ lane A thứ $r$ thêm $r$ chu kỳ và lane B thứ $c$ thêm $c$ chu kỳ để hai toán hạng gặp nhau đúng PE.
   \item \sig{gemm_pe_grid} (\sig{u_grid}) gồm $8 \times 8$ PE; A chảy sang phải, B chảy xuống dưới, mỗi PE một chu kỳ.
   \item \sig{gemm_drain} (\sig{u_drain}) lấy hàng PE vừa tính xong, ghép với metadata và xuất row segment sang VPU.
-  \item Logic ở module đỉnh tạo \sig{o_busy} và trễ tín hiệu ``row segment cuối'' thêm 5 chu kỳ thành \sig{o_pe_done}.
+  \item Logic ở module top tạo \sig{o_busy} và trễ tín hiệu ``row segment cuối'' thêm 5 chu kỳ thành \sig{o_pe_done}.
 \end{itemize}
 Giữa các module không có handshake; mọi module chạy theo nhịp do \sig{gemm_tile_seq} đặt ra.
 
@@ -75,8 +75,8 @@ Giữa các module không có handshake; mọi module chạy theo nhịp do \sig
   \node[blk, minimum width=3.0cm, minimum height=1.3cm] (seq) at (6.9,-1.5) {\textbf{\sig{u_seq}}\\{\scriptsize \sig{gemm_tile_seq}}};
   \node[blk, minimum width=3.0cm, minimum height=1.7cm] (skew) at (6.9,-4.6) {\textbf{\sig{u_skew}}\\{\scriptsize \sig{gemm_skew}}\\{\scriptsize tầng đầu vào}\\{\scriptsize + 28 + 28 tầng skew}};
   \node[blk, minimum width=3.4cm, minimum height=1.9cm] (grid) at (6.9,-7.9) {\textbf{\sig{u_grid}}\\{\scriptsize \sig{gemm_pe_grid}}\\{\scriptsize $8 \times 8$ \sig{gemm_pe}}\\{\scriptsize INT8 $\times$ INT8 $\rightarrow$ INT32}};
-  \node[blk, minimum width=3.0cm, minimum height=1.5cm] (drain) at (6.9,-11.2) {\textbf{\sig{u_drain}}\\{\scriptsize \sig{gemm_drain}}\\{\scriptsize FIFO metadata 2 mục}};
-  \node[blkn, minimum width=2.1cm, minimum height=1.3cm] (ctl) at (3.2,-9.8) {\textbf{Logic đỉnh}\\{\scriptsize \sig{o_busy}}\\{\scriptsize \sig{done_dly[4:0]}}};
+  \node[blk, minimum width=3.0cm, minimum height=1.5cm] (drain) at (6.9,-11.2) {\textbf{\sig{u_drain}}\\{\scriptsize \sig{gemm_drain}}\\{\scriptsize FIFO metadata 2 phần tử}};
+  \node[blkn, minimum width=2.1cm, minimum height=1.3cm] (ctl) at (3.2,-9.8) {\textbf{Logic cấp top}\\{\scriptsize \sig{o_busy}}\\{\scriptsize \sig{done_dly[4:0]}}};
 
   % control from / to Main FSM
   \draw[ctl] (fsm.south) -- node[pos=0.3, right, lbl, text=red!65!black] {\sig{i_pe_start}\\\sig{i_matrix_dim}} (seq.north);
@@ -105,7 +105,7 @@ Giữa các module không có handshake; mọi module chạy theo nhịp do \sig
 
 \subsubsection{Chia tile và lịch theo chu kỳ}
 
-Ma trận C được chia thành các tile $8 \times 8$: $T_M = \lceil M/8 \rceil$ tile theo hàng, $T_N = \lceil N/8 \rceil$ tile theo cột, tổng cộng $N_T = T_M T_N$ tile, tính lần lượt theo hàng. Mỗi tile chiếm đúng $I = \max(K, 8)$ chu kỳ ở cổng đọc: $K$ chu kỳ đầu đọc $k = 0 \dots K-1$, còn khi $K < 8$ thì các chu kỳ còn lại để trống. Lý do phải có ít nhất 8 chu kỳ được giải thích ở phần khối xả.
+Ma trận C được chia thành các tile $8 \times 8$: $T_M = \lceil M/8 \rceil$ tile theo hàng, $T_N = \lceil N/8 \rceil$ tile theo cột, tổng cộng $N_T = T_M T_N$ tile, tính lần lượt theo hàng. Mỗi tile chiếm đúng $I = \max(K, 8)$ chu kỳ ở cổng đọc: $K$ chu kỳ đầu đọc $k = 0 \dots K-1$, còn khi $K < 8$ thì các chu kỳ còn lại để trống. Lý do phải có ít nhất 8 chu kỳ được giải thích ở phần khối Drain.
 
 Gọi chu kỳ có \sig{i_pe_start} là chu kỳ 0. Bảng~\ref{tab:sa_timing} cho chu kỳ array đọc SPM, chu kỳ dữ liệu tới từng PE, chu kỳ row segment ra VPU và chu kỳ có \sig{o_pe_done}. Đây là các công thức mà testbench dùng để kiểm tra RTL theo từng chu kỳ.
 
@@ -139,7 +139,7 @@ với $r_{last} = \min(8, M - 8(T_M - 1)) - 1$ là hàng hợp lệ cuối của
 
 \subsubsection{Phần tử xử lý}
 
-Mỗi PE làm một phép MAC trong một chu kỳ (Đoạn mã~\ref{lst:sa_pe}). Cờ \sig{first} báo phần tử $k = 0$: PE nạp thẳng tích mới thay vì cộng vào giá trị cũ, nên giữa hai tile không cần chu kỳ xóa. Cờ \sig{last} báo phần tử $k = K-1$: tổng cuối được chốt vào \sig{res}. Nhờ có hai thanh ghi, \sig{res} giữ kết quả cho khối xả trong khi \sig{acc} đã bắt đầu tile tiếp theo. A và B được chuyển sang PE bên phải và PE bên dưới qua \sig{a_dly}, \sig{b_dly}.
+Mỗi PE làm một phép MAC trong một chu kỳ (Đoạn mã~\ref{lst:sa_pe}). Cờ \sig{first} báo phần tử $k = 0$: PE nạp thẳng tích mới thay vì cộng vào giá trị cũ, nên giữa hai tile không cần chu kỳ xóa. Cờ \sig{last} báo phần tử $k = K-1$: tổng cuối được chốt vào \sig{res}. Nhờ có hai thanh ghi, \sig{res} giữ kết quả cho khối Drain trong khi \sig{acc} đã bắt đầu tile tiếp theo. A và B được chuyển sang PE bên phải và PE bên dưới qua \sig{a_dly}, \sig{b_dly}.
 
 \begin{lstlisting}[caption={Datapath của \sig{gemm_pe}},label={lst:sa_pe}]
 assign prod = $signed(i_a) * $signed(i_b);      // INT8 x INT8
@@ -162,17 +162,17 @@ Tích \sig{INT8} $\times$ \sig{INT8} có dấu được mở rộng dấu lên 3
 
 Phần tử $A[i_0 + r][k]$ phải đi qua $c$ PE theo chiều ngang, còn $B[k][j_0 + c]$ đi qua $r$ PE theo chiều dọc, để cùng tới PE$(r, c)$. Vì vậy \sig{gemm_skew} làm trễ lane A thứ $r$ thêm $r$ chu kỳ và lane B thứ $c$ thêm $c$ chu kỳ, tổng cộng $0 + 1 + \dots + 7 = 28$ tầng thanh ghi mỗi phía. Cờ \sig{vld}, \sig{first}, \sig{last} đi cùng lane A. Trước chuỗi trễ, cả 128 bit dữ liệu SPM cùng 10 bit cờ đi qua một tầng thanh ghi đầu vào. Cờ có thêm một tầng căn chỉnh 24 bit để chờ dữ liệu SPM về sau 1 chu kỳ. Tầng đầu vào làm dữ liệu tới PE, row segment ra VPU và \sig{o_pe_done} đều chậm 1 chu kỳ. Đổi lại, nó cắt đường tổ hợp đi từ RAM của SPM, qua các mux ra của SPM, vào bộ nhân của PE$(0, 0)$.
 
-Sau khi cờ \sig{last} của tile đi qua PE$(r, 7)$, hàng $r$ đã có kết quả đầy đủ. Khối xả dùng $\textit{trig}[r] = \textit{east\_vld}[r] \wedge \textit{east\_last}[r]$ để chọn hàng này. Các hàng của một tile xong lần lượt ở các chu kỳ liên tiếp, nên mỗi chu kỳ có nhiều nhất một bit \sig{trig} bằng 1. Bộ chọn hàng vì vậy chỉ là một mux AND-OR 8:1 trên 256 bit, không cần bộ mã hóa ưu tiên. Metadata của tile nằm trong một FIFO hai mục và được lấy ra khi \sig{trig[0] = 1}, tức ở hàng đầu tiên của mỗi tile.
+Sau khi cờ \sig{last} của tile đi qua PE$(r, 7)$, hàng $r$ đã có kết quả đầy đủ. Khối Drain dùng $\textit{trig}[r] = \textit{east\_vld}[r] \wedge \textit{east\_last}[r]$ để chọn hàng này. Các hàng của một tile xong lần lượt ở các chu kỳ liên tiếp, nên mỗi chu kỳ có nhiều nhất một bit \sig{trig} bằng 1. Bộ chọn hàng vì vậy chỉ là một mux AND-OR 8:1 trên 256 bit, không cần bộ mã hóa ưu tiên. Metadata của tile nằm trong một FIFO 2 phần tử và được lấy ra khi \sig{trig[0] = 1}, tức ở hàng đầu tiên của mỗi tile.
 
 Khoảng cách $I \ge 8$ chu kỳ giữa hai tile bảo đảm ba điều:
 \begin{itemize}
-  \item Kết quả không bị ghi đè trước khi xả: tile $n+1$ ghi đè \sig{res} của hàng $r$ ở cuối chu kỳ $S_n + I + K + 1 + r$, còn khối xả đọc hàng đó trong chu kỳ $S_n + K + 9 + r$.
-  \item Row segment của hai tile không trùng chu kỳ: hàng 0 của tile $n+1$ ra ở chu kỳ $S_n + I + K + 10 \ge S_n + K + 18$, sau hàng 7 của tile $n$. Cổng xả chỉ cần một row segment mỗi chu kỳ.
-  \item FIFO hai mục là đủ: metadata của tile $n+2$ được đẩy vào ở chu kỳ $S_n + 2I + K - 1$, sau khi metadata của tile $n$ đã được lấy ra ở chu kỳ $S_n + K + 9$.
+  \item Kết quả không bị ghi đè trước khi drain: tile $n+1$ ghi đè \sig{res} của hàng $r$ ở cuối chu kỳ $S_n + I + K + 1 + r$, còn khối Drain đọc hàng đó trong chu kỳ $S_n + K + 9 + r$.
+  \item Row segment của hai tile không trùng chu kỳ: hàng 0 của tile $n+1$ ra ở chu kỳ $S_n + I + K + 10 \ge S_n + K + 18$, sau hàng 7 của tile $n$. Cổng drain chỉ cần một row segment mỗi chu kỳ.
+  \item FIFO 2 phần tử là đủ: metadata của tile $n+2$ được đẩy vào ở chu kỳ $S_n + 2I + K - 1$, sau khi metadata của tile $n$ đã được lấy ra ở chu kỳ $S_n + K + 9$.
 \end{itemize}
 
 
-Lệnh bắt đầu chỉ được nhận khi \sig{o_busy = 0}. Tín hiệu \sig{o_pe_done} là cờ ``row segment cuối'' của khối xả đi qua thanh ghi dịch 5 tầng: VPU ghi row segment cuối vào buffer C ở cuối chu kỳ $D_{last} + 4$, nên khi \sig{o_pe_done} lên ở chu kỳ $D_{last} + 5$ thì buffer C đã đủ dữ liệu.
+Lệnh bắt đầu chỉ được nhận khi \sig{o_busy = 0}. Tín hiệu \sig{o_pe_done} là cờ ``row segment cuối'' của khối Drain đi qua thanh ghi dịch 5 tầng: VPU ghi row segment cuối vào buffer C ở cuối chu kỳ $D_{last} + 4$, nên khi \sig{o_pe_done} lên ở chu kỳ $D_{last} + 5$ thì buffer C đã đủ dữ liệu.
 
 \subsection{Phân tích lựa chọn thiết kế}
 \label{sec:sa_dse}
@@ -206,7 +206,7 @@ Bảng~\ref{tab:sa_dse_sum} tóm tắt năm quyết định; Bảng~\ref{tab:sa_
 \toprule
 \textbf{Design choice} & \textbf{Alternative} & \textbf{Trade-off} \\
 \midrule
-Mảng systolic & Mảng broadcast (broadcast) & Mỗi tín hiệu dữ liệu chỉ tới một PE kề bên qua thanh ghi, nên đường dài nhất không phụ thuộc kích thước lưới; đổi lại thêm 694 bit thanh ghi ở tầng đầu vào và chuỗi skew, cùng một phần trễ cố định mỗi lượt tính. \\
+Mảng systolic & Mảng broadcast & Mỗi tín hiệu dữ liệu chỉ tới một PE kề bên qua thanh ghi, nên đường dài nhất không phụ thuộc kích thước lưới; đổi lại thêm 694 bit thanh ghi ở tầng đầu vào và chuỗi skew, cùng một phần trễ cố định mỗi lượt tính. \\
 Output-stationary & Weight- hoặc input-stationary & Tổng riêng phần \sig{INT32} nằm yên trong PE: ít dữ liệu di chuyển hơn, VPU nhận thẳng tổng cuối; đổi lại mỗi PE cần thêm thanh ghi 32 bit giữ kết quả. \\
 Lưới $8 \times 8$ & $4 \times 4$ hoặc $16 \times 16$ & Với tile 32, tỉ lệ sử dụng PE trên 95\% và các cổng SPM, cổng xả có độ rộng vừa phải. Lưới $16 \times 16$ chỉ đạt 77\%. \\
 Lịch cố định & Handshake valid/ready & Không có tín hiệu stall phải tới hàng nghìn thanh ghi trong một chu kỳ; đổi lại SPM và VPU phải luôn sẵn sàng. \\
@@ -248,7 +248,7 @@ Nạp lại phần tử giữ yên & không & 16 lần nạp khối $8 \times 8$
 
 Với WS, mỗi khối $8 \times 8$ của B chỉ đóng góp 8 trong 32 số hạng của một phần tử C. Tile $32 \times 32 \times 32$ có $4 \times 4 = 16$ khối B, nên lưới đẩy ra $16 \times 32 \times 8 = 4096$ tổng riêng phần. Các tổng này phải được cộng dồn ngoài lưới thành 1024 giá trị cuối. Mỗi PE WS cần khoảng 57 bit thanh ghi. Con số này gồm trọng số 8 bit, trọng số nạp trước 8 bit để không dừng lưới khi đổi khối, A 8 bit, tổng riêng phần 32 bit và cờ hợp lệ.
 
-OS phù hợp với thiết kế này vì hai lý do. Thứ nhất, $K \le 32$ trong một tile nên cả tổng tích lũy nằm gọn trong PE, và tổng chỉ rời PE một lần khi đã đủ. Lưu lượng ra khỏi lưới vì thế giảm 4 lần, và không cần bộ cộng dồn ngoài lưới. Thứ hai, VPU cộng bias, lượng tử hóa và ReLU trên tổng cuối, nên nhận thẳng từng row segment từ khối xả mà không phải chờ cộng dồn. Phần phải trả là 64 bit thanh ghi \sig{acc} và \sig{res} trong mỗi PE, tổng cộng 4096 bit cho cả lưới, cùng cổng xả 256 bit.
+OS phù hợp với thiết kế này vì hai lý do. Thứ nhất, $K \le 32$ trong một tile nên cả tổng tích lũy nằm gọn trong PE, và tổng chỉ rời PE một lần khi đã đủ. Lưu lượng ra khỏi lưới vì thế giảm 4 lần, và không cần bộ cộng dồn ngoài lưới. Thứ hai, VPU cộng bias, lượng tử hóa và ReLU trên tổng cuối, nên nhận thẳng từng row segment từ khối Drain mà không phải chờ cộng dồn. Phần phải trả là 64 bit thanh ghi \sig{acc} và \sig{res} trong mỗi PE, tổng cộng 4096 bit cho cả lưới, cùng cổng drain 256 bit.
 
 \subsubsection{Kích thước lưới}
 
@@ -278,11 +278,11 @@ Cổng xả sang VPU (bit) & 128 & 256 & 512 \\
 \endgroup
 \end{table}
 
-Ở hàng cuối của bảng, mỗi phần tử đọc từ SPM được dùng lại ở $P$ PE, nên một phép MAC chỉ cần $16/P$ bit đọc từ SPM. Lưới càng lớn thì mỗi phép MAC càng đọc ít bit từ SPM. Lưới $8 \times 8$ là điểm cân bằng với tile 32. So với $4 \times 4$, lưới này nhanh gần 4 lần và vẫn giữ tỉ lệ sử dụng trên 95\%. Lưới $16 \times 16$ chỉ chia tile 32 thành 4 tile, nên 39 chu kỳ cố định chiếm gần một phần tư thời gian tính. Để đổi lấy 3,2 lần thông lượng, lưới này cần gấp 4 lần bộ nhân và thanh ghi, cổng đọc SPM và cổng xả rộng gấp đôi, và VPU có 16 làn thay vì 8. Muốn giữ tỉ lệ sử dụng cao với $P = 16$ thì tile phải lớn hơn, tức SPM cũng phải lớn hơn.
+Ở hàng cuối của bảng, mỗi phần tử đọc từ SPM được dùng lại ở $P$ PE, nên một phép MAC chỉ cần $16/P$ bit đọc từ SPM. Lưới càng lớn thì mỗi phép MAC càng đọc ít bit từ SPM. Lưới $8 \times 8$ là điểm cân bằng với tile 32. So với $4 \times 4$, lưới này nhanh gần 4 lần và vẫn giữ tỉ lệ sử dụng trên 95\%. Lưới $16 \times 16$ chỉ chia tile 32 thành 4 tile, nên 39 chu kỳ cố định chiếm gần một phần tư thời gian tính. Để đổi lấy 3,2 lần thông lượng, lưới này cần gấp 4 lần bộ nhân và thanh ghi, cổng đọc SPM và cổng drain rộng gấp đôi, và VPU có 16 lane thay vì 8. Muốn giữ tỉ lệ sử dụng cao với $P = 16$ thì tile phải lớn hơn, tức SPM cũng phải lớn hơn.
 
 \subsubsection{Lịch cố định hay handshake}
 
-Phương án phổ biến khi ghép các khối là dùng handshake valid/ready: khối nhận báo chưa sẵn sàng thì khối gửi dừng lại. Với một systolic array, dừng nghĩa là mọi thanh ghi dữ liệu của lưới, chuỗi skew và khối xả cùng giữ nguyên trong chu kỳ đó. Riêng lưới và \sig{gemm_skew} đã có khoảng 6000 bit thanh ghi. Tín hiệu stall vì thế phải được tính từ \sig{ready} của VPU rồi tới khoảng 6000 đích trong cùng một chu kỳ, và mỗi thanh ghi cần thêm một đầu vào cho phép. Đây chính là loại đường tỏa rộng mà systolic array tránh được ở đường dữ liệu.
+Phương án phổ biến khi ghép các khối là dùng handshake valid/ready: khối nhận báo chưa sẵn sàng thì khối gửi dừng lại. Với một systolic array, dừng nghĩa là mọi thanh ghi dữ liệu của lưới, chuỗi skew và khối Drain cùng giữ nguyên trong chu kỳ đó. Riêng lưới và \sig{gemm_skew} đã có khoảng 6000 bit thanh ghi. Tín hiệu stall vì thế phải được tính từ \sig{ready} của VPU rồi tới khoảng 6000 đích trong cùng một chu kỳ, và mỗi thanh ghi cần thêm một tín hiệu enable. Đây chính là loại đường có fanout lớn mà systolic array tránh được ở đường dữ liệu.
 
 Thiết kế không dùng handshake vì ở đây handshake không làm tăng hiệu năng. SPM luôn trả dữ liệu sau đúng 1 chu kỳ, còn VPU nhận một row segment mỗi chu kỳ, nên không có lúc nào phải dừng. Lịch cố định còn cho phép tính trước chu kỳ của mọi lần đọc SPM, mọi row segment ra VPU và \sig{o_pe_done} bằng công thức~(\ref{eq:sa_t}). Mục~\ref{sec:sa_perf} dùng chính công thức này để so với phần cứng. Điều kiện đi kèm là SPM và VPU phải giữ đúng độ trễ cố định, và Main FSM phải giao bank SPM sao cho không có xung đột.
 
@@ -292,6 +292,6 @@ Lịch cố định cũng là lý do mỗi tile chiếm ít nhất 8 chu kỳ. K
 
 Nếu PE chỉ có \sig{acc}, kết quả của tile $n$ phải được xả xong trước khi phần tử đầu của tile $n+1$ tới PE. Theo Bảng~\ref{tab:sa_timing}, hàng $r$ được xả ở chu kỳ $S_n + K + 9 + r$, còn phần tử đầu của tile sau tới PE$(r, 0)$ ở chu kỳ $S_{n+1} + 2 + r$. Do đó khoảng cách giữa hai tile phải tăng từ $\max(K, 8)$ lên $K + 8$. Với tile $32 \times 32 \times 32$, thời gian tính tăng từ 535 lên $15 \cdot 40 + 32 + 23 = 655$ chu kỳ, và tỉ lệ sử dụng PE giảm từ 95,7\% xuống 78,2\%.
 
-Thanh ghi \sig{res} tách việc tích lũy khỏi việc xả: \sig{res} giữ kết quả cho khối xả trong khi \sig{acc} đã nhận tile tiếp theo. Cái giá là 32 bit mỗi PE, 2048 bit cho cả lưới, tức gần 40\% thanh ghi của lưới. Thiết kế chấp nhận chi phí này vì nó giữ lưới bận gần như liên tục với tile 32.
+Thanh ghi \sig{res} tách việc tích lũy khỏi việc drain: \sig{res} giữ kết quả cho khối Drain trong khi \sig{acc} đã nhận tile tiếp theo. Cái giá là 32 bit mỗi PE, 2048 bit cho cả lưới, tức gần 40\% thanh ghi của lưới. Thiết kế chấp nhận chi phí này vì nó giữ lưới bận gần như liên tục với tile 32.
 
 Để giảm phần chi phí còn lại, chỉ thanh ghi điều khiển và cờ hợp lệ có reset. Trong mỗi PE, 80 bit dữ liệu (\sig{acc}, \sig{res}, \sig{a_dly}, \sig{b_dly}) không có reset, chỉ 3 bit cờ có. Mạng reset của lưới vì thế chỉ tới 192 thanh ghi thay vì 5312. Phương án này an toàn vì mọi đường đọc dữ liệu đều đi kèm một cờ hợp lệ đã được reset.
