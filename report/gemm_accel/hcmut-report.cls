@@ -151,16 +151,18 @@
     {\bfseries\MakeUppercase{\@uniname}\par}
     {\bfseries\MakeUppercase{\@deptname}\par}
     \vfill
-    \includegraphics[scale=0.34]{graphics/hcmut.png}
+    \includegraphics[scale=0.42]{graphics/hcmut.png}
     \vfill
-    \begin{tabular}{@{}c@{}}
-      {\Large\bfseries \@coursename} \\[6pt]
-      \midrule
-      \\[4pt]
-      {\large\bfseries \@reporttype} \\[10pt]
-      {\LARGE\bfseries\setstretch{1.25}\parbox[c]{0.88\linewidth}{\centering \@title}} \\[10pt]
-      \bottomrule
-    \end{tabular}
+    {\Large\bfseries \@coursename\par}
+    \vspace{6pt}
+    \rule{0.88\linewidth}{0.08em}\par
+    % {\large\bfseries \@reporttype\par}
+    \vspace{14pt}
+    \begin{minipage}{0.88\linewidth}
+      \centering\LARGE\bfseries\setstretch{1.25}\@title\par
+    \end{minipage}\par
+    \vspace{14pt}
+    \rule{0.88\linewidth}{0.08em}\par
     \vfill
     \mdseries
     \begin{tabular}{@{}rll@{}}
