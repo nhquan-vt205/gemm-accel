@@ -1,0 +1,14 @@
+# Directed top-level tests, matched to docs/verification/gemm_accel_top_vplan.md
+# <TB> <TC relative to src/tc> [NAME=value ...]
+tb_gemm_accel_top top/TC_TOP_001
+tb_gemm_accel_top top/TC_TOP_002
+tb_gemm_accel_top top/TC_TOP_003
+tb_gemm_accel_top top/TC_TOP_004
+tb_gemm_accel_top top/TC_TOP_005
+tb_gemm_accel_top top/TC_TOP_006
+tb_gemm_accel_top top/TC_TOP_007
+tb_gemm_accel_top top/TC_TOP_008
+tb_gemm_accel_top top/TC_TOP_009
+tb_gemm_accel_top top/TC_TOP_010
+tb_gemm_accel_top top/TC_TOP_011
+tb_gemm_accel_top top/TC_TOP_012

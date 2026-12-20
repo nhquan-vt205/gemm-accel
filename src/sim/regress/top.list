@@ -1,2 +1,30 @@
-# Danh sách regress "top" — mỗi dòng: <TB> <TC> [BIẾN=giá_trị ...]
-# ví dụ: tb_gemm_vpu unit/vpu/basic
+# Toàn bộ regression cấp top (xem docs/verification/gemm_accel_top_vplan.md)
+# = top/pat.list + top/random.list + top/burst.list
+tb_gemm_accel_top top/TC_TOP_001
+tb_gemm_accel_top top/TC_TOP_002
+tb_gemm_accel_top top/TC_TOP_003
+tb_gemm_accel_top top/TC_TOP_004
+tb_gemm_accel_top top/TC_TOP_005
+tb_gemm_accel_top top/TC_TOP_006
+tb_gemm_accel_top top/TC_TOP_007
+tb_gemm_accel_top top/TC_TOP_008
+tb_gemm_accel_top top/TC_TOP_009
+tb_gemm_accel_top top/TC_TOP_010
+tb_gemm_accel_top top/TC_TOP_011
+tb_gemm_accel_top top/TC_TOP_012
+tb_gemm_accel_top top/random_s101
+tb_gemm_accel_top top/random_s202
+tb_gemm_accel_top top/random_s303
+tb_gemm_accel_top top/fault_s404
+tb_gemm_accel_top top/fault_s505
+tb_gemm_accel_top top/TC_TOP_003 PARAMS="MAX_BURST_BEATS=1"
+tb_gemm_accel_top top/TC_TOP_003 PARAMS="MAX_BURST_BEATS=4"
+tb_gemm_accel_top top/TC_TOP_003 PARAMS="MAX_BURST_BEATS=64"
+tb_gemm_accel_top top/TC_TOP_003 PARAMS="MAX_BURST_BEATS=256"
+tb_gemm_accel_top top/TC_TOP_003 PARAMS="STALL_LVL=0"
+tb_gemm_accel_top top/TC_TOP_003 PARAMS="STALL_LVL=3"
+tb_gemm_accel_top top/TC_TOP_002 PARAMS="MAX_BURST_BEATS=1 STALL_LVL=3"
+tb_gemm_accel_top top/TC_TOP_002 PARAMS="MAX_BURST_BEATS=256 STALL_LVL=0"
+tb_gemm_accel_top top/random_s202 PARAMS="MAX_BURST_BEATS=4"
+tb_gemm_accel_top top/random_s202 PARAMS="MAX_BURST_BEATS=256"
+tb_gemm_accel_top top/fault_s505 PARAMS="MAX_BURST_BEATS=4 STALL_LVL=3"
